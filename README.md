@@ -252,6 +252,97 @@ derrotas por desafío y cuántos segundos y terceros bajos tuvo cada estudiante.
   las **reglas de Firestore**: leer todos los usuarios y escribir `role` solo para administradores; cada jugador solo
   escribe su propio documento.
 
+### Panel de administración (`/admin/*`)
+
+Un tablero con menú a la izquierda (`src/pages/admin/`): `AdminPage.tsx` (acceso, menú, barra superior con el
+periodo académico en pantalla y rutas), `AdminData.tsx` (todo lo que leen los módulos, en vivo, una sola vez),
+`ui.tsx` y `format.ts` (piezas y clases compartidas) y un archivo por módulo en `modules/`:
+
+| Sección | Módulo | Ruta | Quién |
+| --- | --- | --- | --- |
+| General | Resumen | `/admin` | administrador y docente (sobre sus estudiantes) |
+| Seguimiento | Estudiantes (docente: «Mis estudiantes») | `/admin/estudiantes` | ambos; el docente solo lee |
+| Académico | Docentes | `/admin/docentes` | administrador |
+| Académico | Materias y grupos (docente: «Mis materias») | `/admin/materias` | ambos; el docente solo lee |
+| Académico | Periodos académicos | `/admin/periodos` | administrador |
+| Sistema | Administradores | `/admin/administradores` | administrador |
+| Mi cuenta | Jugar | `/admin/jugar` | administrador |
+
+### Roles del panel: administrador y docente
+
+- **Administrador:** ve a todos los estudiantes, exporta el CSV, **restablece los niveles** de un estudiante a la vez
+  (menú ⋮ de su tarjeta o fila, o desde su ficha; no hay restablecimiento masivo), crea y quita **docentes** y
+  **administradores**, y juega desde el panel («Jugar»: **continuar** su partida o **jugar desde cero**).
+- **Otros administradores:** se crean por correo desde «Administradores» (colección `administradores/{correo}`),
+  aunque la persona aún no haya ingresado. También son administradores quienes tienen `role: 'admin'` en su perfil y
+  los de `VITE_ADMIN_EMAILS` (estos últimos solo se quitan del `.env`). Nadie puede quitarse el rol a sí mismo.
+- **Docente:** lo crea un administrador por correo (colección `docentes/{correo en minúsculas}`); al iniciar sesión
+  entra al panel y solo ve a los estudiantes y sus fichas técnicas, sin poder cambiar nada ni exportar.
+- **Periodos académicos** (`Periodos`, solo administrador): 2026-2, 2027-1, 2027-2… El panel muestra un periodo a la
+  vez. El **actual** (`config/periodos.actual`) se graba una sola vez en `users/{uid}.periodo` al registrarse; quien se
+  registró antes de los periodos pertenece al 2026-2.
+- **Materias y grupos** (`Docentes` → `Materias` → `Estudiantes`): en cada periodo, cada docente dicta uno o varios
+  grupos de materias. La materia tiene código (seis dígitos y una letra, p. ej. `750047C`) y nombre, guardados una sola
+  vez en el catálogo `materias/{código}`; cada grupo (`01`, `02`…) es `periodos/{periodo}/grupos/{código}-{grupo}`
+  con el correo de su docente y los correos de sus estudiantes. Los estudiantes se asignan por correo, uno a uno o
+  pegando de una vez una columna de Excel o una lista (como al invitar en Google Meet); solo correos de Univalle
+  (`@correounivalle.edu.co` o `@univalle.edu.co`). Solo se guarda el correo, sin copiar datos del estudiante: los que
+  aún no se registran salen en «Asignados sin registrarse» y aparecen en la lista apenas se registren (se cruzan por
+  `users/{uid}.email`).
+- **Filtros del panel:** la lista muestra solo estudiantes (nunca administradores ni docentes). El administrador filtra
+  por periodo, docente, materia-grupo y sede; el docente, por sus grupos y sede, y solo carga los perfiles de los
+  estudiantes de sus grupos del periodo.
+- **Restablecer niveles** reemplaza el mapa `progress` del estudiante por una partida nueva (estrellas a 3, sin bonos,
+  objetos ni derrotas; no vuelve a ver el video ni el tutorial), opcionalmente le devuelve los personajes perdidos y
+  marca `progressResetAt`: si el estudiante está jugando en ese momento, su partida se recarga sola desde el inicio.
+
+**Reglas de Firestore que necesitan estas funciones** (añadir a las reglas publicadas en la consola de Firebase; las
+funciones `isAdmin()` deben coincidir con las que ya usan las reglas actuales):
+
+```
+function isAdmin() {
+  return request.auth != null && (
+    exists(/databases/$(database)/documents/administradores/$(request.auth.token.email.lower()))
+    || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin'
+    || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true);
+}
+match /administradores/{email} {
+  allow read, write: if isAdmin();
+}
+function isDocente() {
+  return request.auth != null
+    && exists(/databases/$(database)/documents/docentes/$(request.auth.token.email.lower()));
+}
+match /docentes/{email} {
+  allow read: if isAdmin() || isDocente();
+  allow write: if isAdmin();
+}
+match /config/periodos {
+  allow read: if request.auth != null;   // el registro lee el periodo actual
+  allow write: if isAdmin();
+}
+match /periodos/{periodo} {
+  allow read: if isAdmin() || isDocente();
+  allow write: if isAdmin();
+  match /grupos/{grupo} {
+    // El docente consulta sus grupos con where('docente', '==', su correo).
+    allow read: if isAdmin() || (isDocente() && resource.data.docente == request.auth.token.email.lower());
+    allow write: if isAdmin();
+  }
+}
+match /materias/{codigo} {
+  allow read: if isAdmin() || isDocente();
+  allow write: if isAdmin();
+}
+match /users/{uid} {
+  allow read: if request.auth != null && (request.auth.uid == uid || isAdmin() || isDocente());
+  // Además de lo que ya permitan las reglas: un administrador reescribe el progreso de cualquier jugador.
+  allow update: if isAdmin()
+    && request.resource.data.diff(resource.data).affectedKeys()
+         .hasOnly(['progress', 'progressUpdatedAt', 'progressResetAt', 'lostCharacters', 'role', 'isAdmin']);
+}
+```
+
 ## Pruebas sin iniciar sesión (`?dev=<preset>`)
 
 En desarrollo, cualquier ruta acepta `?dev=<preset>` (`src/app/devSession.ts`): entra con una sesión de prueba en
@@ -271,6 +362,7 @@ memoria, sin Google ni Firestore, directo al punto de la historia que se quiere 
 | `/mundo?dev=cumbre` · `?dev=altar` · `?dev=cinematica` | Relato de cierre |
 | `/mundo?dev=bajo1` · `bajo2` · `bajo3` | Diálogos de cada bajo |
 | `/login?dev=registro` · `/seleccion-personaje?dev=personaje` · `/admin?dev=admin` | Registro, personaje y panel |
+| `/admin?dev=docente` | El panel visto por un docente (solo estudiantes y sus fichas) |
 
 Se combinan con `&vidas=`, `&bonos=`, `&vida=`, `&mochila=1`, `&dialogo=<id>`, `&avatar=`, `&spawn=x,y,z` y
 `&render=webgl`. La lista completa, con posiciones y casos, está en `CLAUDE.md` y `AGENTS.md`.

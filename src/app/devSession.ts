@@ -579,6 +579,25 @@ export const DEV_PRESETS: Record<string, DevPreset> = {
       role: 'admin',
     },
   },
+  // The same dashboard seen by a teacher: only the students and their records, read-only.
+  docente: {
+    progress: {
+      ...SANTUARIO_ABIERTO,
+      ...BONO1,
+      ...BONO2,
+      collectedItems: [...IMERI_ITEMS, ...ELFO_ITEMS, ...HEDRIG_ITEMS, ANILLO_ORO, AMULETO_HADA],
+      vidasExtra: 2,
+      calizTomado: true,
+      juegoCompletado: true,
+      juegoCompletadoEn: '2026-11-11T18:30:00.000Z',
+    },
+    user: {
+      name: 'Fabian Stiven Valencia Cordoba',
+      nombresApellidos: 'Fabian Stiven Valencia Cordoba',
+      email: 'fabian.cordoba@correounivalle.edu.co',
+      role: 'docente',
+    },
+  },
 };
 
 function parseSpawnParam(raw: string | null): Spawn | undefined {

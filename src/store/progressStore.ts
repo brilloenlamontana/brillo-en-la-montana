@@ -153,6 +153,21 @@ const DEFAULT_PROGRESS: GameProgress = {
   mision2CompletadaEn: undefined,
 };
 
+// A whole new game, as the admin dashboard writes it when it resets a player. `seenIntro` keeps the introduction video
+// and the tutorial of the controls as already seen (a student who is reset is not made to watch them again).
+export const newGameProgress = (seenIntro: boolean): GameProgress => ({
+  ...DEFAULT_PROGRESS,
+  derrotas: {},
+  reinicios: {},
+  collectedItems: [],
+  historiasContadas: [],
+  zumbadoresDefeated: [],
+  duendesDefeated: [],
+  frutosComidos: [],
+  introVista: seenIntro,
+  tutorialVisto: seenIntro,
+});
+
 // Flags added with Challenge 3, the two bonuses and the closing story.
 const BOOLEAN_FLAGS = [
   'estatuaLimpia',

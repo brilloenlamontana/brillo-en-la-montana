@@ -38,8 +38,6 @@ const JUST_USED_MS = 1500;
 // The route is found again when the player is this far from it (m), at most once every RETHINK_SECONDS.
 const STRAY = 4;
 const RETHINK_SECONDS = 0.6;
-// One point of the found route out of this many shapes the trail (the grid's zigzag is smoothed away).
-const THIN = 2;
 // Most arrows the trail can hold (the longest way across the forest is well under this).
 const CAPACITY = 400;
 
@@ -71,14 +69,11 @@ function buildMarkers(route: Route): Marker[] {
   return curve.getSpacedPoints(count).map((position, i) => ({ position, along: i * SPACING, ground: null }));
 }
 
-// The way out from where the player stands (A* over the forest floor, see rutaBosque.ts), as arrows; null when no way
-// is found (the terrain is not there yet, or the player is already past the forest).
+// The way out from where the player stands (A* onto the hand-laid trail and then along it, see rutaBosque.ts), as
+// arrows; null when no way is found (the terrain is not there yet, or the player is already past the forest).
 function findMarkers(player: Vector3, terrainHeight: TerrainHeight): Marker[] | null {
   const route = rutaALaSalida(player.x, player.z, terrainHeight);
-  if (!route || route.length < 2) return null;
-  const last = route.length - 1;
-  const thinned = route.filter((_, i) => i % THIN === 0 || i === last);
-  return thinned.length < 2 ? null : buildMarkers(thinned);
+  return route && route.length >= 2 ? buildMarkers(route) : null;
 }
 
 const FORWARD = new Vector3(0, 0, 1);
@@ -189,8 +184,8 @@ function updateTrail(trail: Trail, player: Vector3, time: number, delta: number,
 }
 
 // The trail the elf's map reveals: once the map is used, golden arrows on the ground lead from wherever the player is
-// to the forest exit, past the lowered rock wall. The way is found with A* from the player's feet (rutaBosque.ts) and
-// found again if they wander off it; while none is found, the hand-laid trail (senderoBosque.ts) shows. Only the stretch ahead of the player is drawn, so it always starts at
+// to the forest exit, past the lowered rock wall. The hand-laid trail is the way through; A* finds the shortest way
+// from the player's feet onto it (rutaBosque.ts), never over the hills, and it is found again if they wander off; while none is found, the hand-laid trail (senderoBosque.ts) shows. Only the stretch ahead of the player is drawn, so it always starts at
 // their feet, and a glow flows along it toward the exit.
 export function SenderoMapa() {
   const visible = useVisibleFrom(VISIBLE_FROM.sendero);

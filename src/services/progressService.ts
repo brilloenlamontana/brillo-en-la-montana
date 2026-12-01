@@ -1,4 +1,4 @@
-import { deleteField, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteField, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { isDevUser, useAuthStore } from '@/store/authStore';
 import { useProgressStore, type GameProgress } from '@/store/progressStore';
 import { db } from './firebase';
@@ -31,4 +31,29 @@ export async function saveProgress(changes: Partial<GameProgress>) {
       console.error('Could not save the progress:', error);
     }
   }
+}
+
+// An administrator may reset this player's progress from the dashboard (adminService.resetPlayersProgress), which
+// stamps progressResetAt. While the session lasts this follows the player's own profile and, when that stamp changes,
+// hands over the new progress. Returns the unsubscribe.
+export function watchProgressReset(uid: string, onReset: (progress: Partial<GameProgress> | undefined) => void): () => void {
+  if (isDevUser(uid)) return () => undefined;
+  let seen: string | undefined | null = null;
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snapshot) => {
+      // Own writes not yet on the server would be read twice: only what the server has counts.
+      if (snapshot.metadata.hasPendingWrites) return;
+      const data = snapshot.data();
+      const resetAt: string | undefined = data?.progressResetAt;
+      if (seen === null) {
+        seen = resetAt;
+        return;
+      }
+      if (resetAt === seen) return;
+      seen = resetAt;
+      onReset(data?.progress);
+    },
+    (error) => console.error('Could not follow the player profile:', error),
+  );
 }

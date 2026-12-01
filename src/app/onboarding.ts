@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore, type UserData } from '@/store/authStore';
 
 // There is one sign-in for everybody. An administrator (see adminService: the accounts listed in VITE_ADMIN_EMAILS and
-// whoever has the role on their profile) is taken to the dashboard; everybody else follows the steps before playing:
+// whoever has the role on their profile) and a teacher (docente, created by an administrator) are taken to the dashboard; everybody else follows the steps before playing:
 // sign in → register (student data + Ley 1581 consent) → choose a character → play.
 type OnboardingStep = 'login' | 'admin' | 'registro' | 'personaje' | 'mundo';
 
@@ -19,7 +19,7 @@ function onboardingStep(user: UserData | null, currentPath: string): OnboardingS
     adminPlays = false;
     return 'login';
   }
-  if (user.role === 'admin' && !adminPlays && currentPath === PATH.login) return 'admin';
+  if ((user.role === 'admin' || user.role === 'docente') && !adminPlays && currentPath === PATH.login) return 'admin';
   if (!user.acceptedLaw1581 || !user.codigoEstudiantil) return 'registro';
   if (!user.nickname || !user.avatarName) return 'personaje';
   return 'mundo';

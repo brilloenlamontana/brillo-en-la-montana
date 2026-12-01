@@ -1,13 +1,15 @@
 import { useEffect } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/services/firebase';
-import { withAdminRole } from '@/services/adminService';
+import { withStaffRole } from '@/services/adminService';
+import { watchProgressReset } from '@/services/progressService';
 import { basicProfile, fetchProfile } from '@/services/userService';
 import { useAuthStore } from '@/store/authStore';
 import { useProgressStore } from '@/store/progressStore';
 
 // The one place that follows the Firebase session: on sign-in it loads the profile and the saved progress into the
-// stores (and settles whether the account is an administrator); on sign-out it clears them. Pages only call signInWithGoogle / signOutUser and react to the store.
+// stores (and settles whether the account is an administrator or a teacher); on sign-out it clears them. Pages only
+// call signInWithGoogle / signOutUser and react to the store.
 export function useAuthSession() {
   useEffect(() => {
     // Dev-only sandbox session (?dev=<preset>): skips Firebase Auth and Firestore completely (see devSession.ts).
@@ -16,7 +18,12 @@ export function useAuthSession() {
       return;
     }
 
-    return onAuthStateChanged(auth, async (firebaseUser) => {
+    // While signed in, an administrator's reset of this player's progress reaches the open game: the new progress is
+    // loaded and, inside the world, the page reloads so the story starts over from the gate of Villa de Boj.
+    let stopWatching: (() => void) | undefined;
+    const stopAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      stopWatching?.();
+      stopWatching = undefined;
       const { setSession } = useAuthStore.getState();
       const { loadProgress, resetProgress } = useProgressStore.getState();
       if (!firebaseUser) {
@@ -27,12 +34,21 @@ export function useAuthSession() {
       try {
         const { user, progress } = await fetchProfile(firebaseUser);
         loadProgress(progress);
-        setSession(withAdminRole(user));
+        setSession(await withStaffRole(user));
       } catch (error) {
         console.error('Could not read the player profile:', error);
         resetProgress();
-        setSession(withAdminRole(basicProfile(firebaseUser)));
+        setSession(await withStaffRole(basicProfile(firebaseUser)));
       }
+      if (auth.currentUser?.uid !== firebaseUser.uid) return;
+      stopWatching = watchProgressReset(firebaseUser.uid, (progress) => {
+        useProgressStore.getState().loadProgress(progress);
+        if (window.location.pathname === '/mundo') window.location.reload();
+      });
     });
+    return () => {
+      stopWatching?.();
+      stopAuth();
+    };
   }, []);
 }

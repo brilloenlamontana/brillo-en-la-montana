@@ -40,3 +40,14 @@ export function markHeard(said: string) {
     // Private window or storage full: it will just not be skippable.
   }
 }
+
+// A game started over from scratch (the administrator's «Jugar desde cero»): no narration can be skipped again until
+// it is heard to the end once more.
+export function forgetHeardNarrations() {
+  devHeard.length = 0;
+  try {
+    localStorage.removeItem(storageKey());
+  } catch {
+    // Nothing was kept.
+  }
+}
