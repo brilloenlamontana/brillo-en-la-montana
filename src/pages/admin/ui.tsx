@@ -40,14 +40,23 @@ export function ProgressTrack({ percent, completed, tall = false }: { percent: n
   );
 }
 
-// The player's picture, or their initial.
+// The player's Google picture (its address is kept on the profile when they sign in), or their initial while there is
+// none or it cannot be loaded (Google's addresses expire and refuse requests that carry a referrer).
 export function UserPhoto({ record, large = false }: { record: AdminUserRecord; large?: boolean }) {
+  const [failed, setFailed] = useState<string | null>(null);
   const size = large ? 'w-12 h-12 sm:w-14 sm:h-14 text-lg' : 'w-10 h-10 text-sm';
-  return record.photoURL ? (
-    <img src={record.photoURL} alt="" className={`${size} rounded-full border-2 border-papel-400 object-cover shrink-0`} />
+  return record.photoURL && failed !== record.photoURL ? (
+    <img
+      src={record.photoURL}
+      alt=""
+      referrerPolicy="no-referrer"
+      loading="lazy"
+      onError={() => setFailed(record.photoURL ?? null)}
+      className={`${size} rounded-full border-2 border-papel-400 object-cover shrink-0`}
+    />
   ) : (
-    <div className={`${size} rounded-full bg-madera-600 text-papel-100 flex items-center justify-center font-bold shrink-0`}>
-      {(record.nombresApellidos || record.name || 'U').charAt(0)}
+    <div className={`${size} rounded-full bg-madera-600 text-papel-100 flex items-center justify-center font-bold shrink-0`} aria-hidden="true">
+      {(record.nombresApellidos || record.name || 'U').charAt(0).toUpperCase()}
     </div>
   );
 }
@@ -202,9 +211,12 @@ export function DialogShell({ title, onClose, children, footer }: { title: strin
 }
 
 
-// The ⋮ menu of a player in the list: their record and, last and apart, resetting their levels. The menu is placed on
-// the page (fixed), so the table's scroll never cuts it.
-export function PlayerMenu({ record, onOpen, onReset }: { record: AdminUserRecord; onOpen: () => void; onReset: () => void }) {
+// An action of a row's ⋮ menu. Dangerous ones (red) go last, below a line.
+export type MenuAction = { label: string; onClick: () => void; danger?: boolean };
+
+// The ⋮ menu of a row (a student, a teacher): its actions, the dangerous ones last and apart. It is placed on the page
+// (fixed), so the scroll of a table never cuts it.
+export function ActionMenu({ label, actions }: { label: string; actions: MenuAction[] }) {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   useEffect(() => {
     if (!at) return;
@@ -219,11 +231,17 @@ export function PlayerMenu({ record, onOpen, onReset }: { record: AdminUserRecor
       window.removeEventListener('scroll', close, true);
     };
   }, [at]);
-  const name = record.nombresApellidos || record.name || record.email;
   const choose = (action: () => void) => () => {
     setAt(null);
     action();
   };
+  const safe = actions.filter((a) => !a.danger);
+  const danger = actions.filter((a) => a.danger);
+  const item = (a: MenuAction, tone: string) => (
+    <button key={a.label} role="menuitem" onClick={choose(a.onClick)} className={`w-full px-4 py-2.5 text-left font-semibold cursor-pointer ${tone}`}>
+      {a.label}
+    </button>
+  );
   return (
     <>
       <button
@@ -231,7 +249,7 @@ export function PlayerMenu({ record, onOpen, onReset }: { record: AdminUserRecor
           const box = event.currentTarget.getBoundingClientRect();
           setAt(at ? null : { top: box.bottom + 6, right: window.innerWidth - box.right });
         }}
-        aria-label={`Opciones de ${name}`}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={at !== null}
         className="shrink-0 w-9 h-9 rounded-xl text-madera-600 hover:bg-papel-200 flex items-center justify-center cursor-pointer"
@@ -250,13 +268,9 @@ export function PlayerMenu({ record, onOpen, onReset }: { record: AdminUserRecor
             style={{ top: at.top, right: at.right }}
             className="fixed z-50 w-56 py-1.5 bg-papel-50 rounded-xl border border-papel-400 shadow-[0_8px_24px_rgba(62,39,35,0.25)] text-sm text-left"
           >
-            <button role="menuitem" onClick={choose(onOpen)} className="w-full px-4 py-2.5 text-left font-semibold text-madera-800 hover:bg-papel-200 cursor-pointer">
-              Ver ficha
-            </button>
-            <div className="my-1.5 border-t border-papel-300" />
-            <button role="menuitem" onClick={choose(onReset)} className="w-full px-4 py-2.5 text-left font-semibold text-carmesi hover:bg-carmesi-claro cursor-pointer">
-              Restablecer niveles
-            </button>
+            {safe.map((a) => item(a, 'text-madera-800 hover:bg-papel-200'))}
+            {safe.length > 0 && danger.length > 0 && <div className="my-1.5 border-t border-papel-300" />}
+            {danger.map((a) => item(a, 'text-carmesi hover:bg-carmesi-claro'))}
           </div>
         </>
       )}
@@ -315,3 +329,39 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
+
+// The search field of a table's toolbar (the same in every list).
+export function SearchInput({ value, onChange, placeholder, label }: { value: string; onChange: (value: string) => void; placeholder: string; label: string }) {
+  return (
+    <div className="relative w-full md:w-80 md:max-w-full">
+      <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-madera-400">
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+      </span>
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        className="w-full py-2.5 pl-9 pr-8 bg-papel-50 border border-papel-400 rounded-lg text-base sm:text-sm text-madera-800 placeholder-madera-300 focus:outline-none focus:ring-2 focus:ring-oro-600/30 focus:border-oro-600 transition"
+      />
+      {value && (
+        <button onClick={() => onChange('')} aria-label="Borrar la búsqueda" className="absolute inset-y-0 right-0 pr-3 flex items-center text-madera-400 hover:text-madera-700 cursor-pointer text-sm">
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
+// A table's message when nothing matches (inside the table panel, below its toolbar).
+export function TableEmpty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="py-12 px-4 text-center">
+      <p className="font-serif font-bold text-base text-madera-700">{title}</p>
+      {children && <div className="text-sm text-madera-400 mt-1">{children}</div>}
+    </div>
+  );
+}

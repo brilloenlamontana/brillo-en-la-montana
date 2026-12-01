@@ -1,10 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { emailKey, type AdminUserRecord } from '@/services/adminService';
-import { assignStudents, isCodigoMateria, isGrupo, normalizeCodigo, parseEmails, removeGrupo, saveGrupo, unassignStudent, type Grupo } from '@/services/periodoService';
+import { assignStudents, isCodigoMateria, isGrupo, normalizeCodigo, parseEmails, removeGrupo, renameMateria, saveGrupo, setGrupoDocente, unassignStudent, type Grupo } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { CARD, FIELD, nextGrupo, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD } from '../format';
-import { DialogShell, EmptyState, PageHeader } from '../ui';
+import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TH, THEAD, TOOLBAR_FIELD } from '../format';
+import { ActionMenu, DialogShell, PageHeader, SearchInput, TableEmpty } from '../ui';
 
 // Courses and their groups in the period on screen. Administrators create courses and groups, give each group a
 // teacher and assign its students by email; a teacher only reads their own groups and who is in them.
@@ -26,20 +26,24 @@ function namesByEmail(users: AdminUserRecord[]) {
 const failure = 'No se pudo guardar. Revisa la conexión y los permisos de administrador.';
 
 export default function MateriasModule() {
-  const { isAdmin } = useAdminData();
-  return isAdmin ? <AdminMaterias /> : <DocenteMaterias />;
+  const { isAdmin, user } = useAdminData();
+  const [params] = useSearchParams();
+  const mine = params.get('docente')?.toLowerCase() === user.email.trim().toLowerCase();
+  return isAdmin && !mine ? <AdminMaterias /> : <DocenteMaterias />;
 }
 
 // --- Administrator ---
 
 function AdminMaterias() {
-  const { periodo, grupos, materias, docentes, docenteName, users } = useAdminData();
+  const { periodo, grupos, materias, docentes, admins, docenteName, users } = useAdminData();
   const [params, setParams] = useSearchParams();
   const docente = params.get('docente')?.toLowerCase() ?? '';
   const [buscar, setBuscar] = useState('');
   const [nueva, setNueva] = useState(false);
   // The group whose students are open (kept by id so the dialog follows live changes).
   const [abierto, setAbierto] = useState<string | null>(null);
+  // The course being edited (its code).
+  const [editando, setEditando] = useState<string | null>(null);
 
   const setDocente = (email: string) =>
     setParams(
@@ -53,10 +57,19 @@ function AdminMaterias() {
     );
 
   // Every teacher that can be chosen: the registered ones plus any still named by a group.
+  // Who can teach a group: the active teachers and the administrators (an administrator may have their own groups),
+  // plus anyone a group already names.
   const opciones = useMemo(() => {
-    const emails = new Set([...docentes.map((d) => emailKey(d.email)), ...grupos.map((g) => g.docente).filter(Boolean)]);
-    return [...emails].map((email) => ({ email, name: docenteName(email) })).sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  }, [docentes, grupos, docenteName]);
+    const adminEmails = new Set(admins.map((a) => a.email));
+    const emails = new Set([
+      ...docentes.filter((d) => d.activo !== false).map((d) => emailKey(d.email)),
+      ...admins.map((a) => a.email),
+      ...grupos.map((g) => g.docente).filter(Boolean),
+    ]);
+    return [...emails]
+      .map((email) => ({ email, name: adminEmails.has(email) ? `${docenteName(email)} (administrador)` : docenteName(email) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }, [docentes, admins, grupos, docenteName]);
 
   const q = buscar.trim().toLowerCase();
   const filtrados = grupos.filter(
@@ -74,20 +87,17 @@ function AdminMaterias() {
         title="Materias y grupos"
         description={`Las materias del periodo ${periodo}, sus grupos, el docente de cada uno y sus estudiantes.`}
         actions={
-          <button onClick={() => setNueva(true)} disabled={opciones.length === 0} title={opciones.length === 0 ? 'Primero registra un docente' : undefined} className={PRIMARY_BUTTON}>
+          <button onClick={() => setNueva(true)} className={PRIMARY_BUTTON}>
             <span aria-hidden="true">+</span> Nueva materia
           </button>
         }
       />
 
-      {grupos.length === 0 ? (
-        <EmptyState title={`El periodo ${periodo} aún no tiene materias`}>
-          {opciones.length === 0 ? 'Registra primero a los docentes en el módulo «Docentes»; luego crea aquí sus materias.' : 'Crea la primera con «Nueva materia» y asígnale un docente.'}
-        </EmptyState>
-      ) : (
-        <>
-          <div className={`${CARD} p-3 sm:p-4 mb-4 flex flex-col md:flex-row md:items-center gap-2.5`}>
-            <select value={docente} onChange={(e) => setDocente(e.target.value)} aria-label="Filtrar por docente" className={`${FIELD} py-2.5 md:w-72 min-w-0`}>
+      <CourseTable
+        toolbar={
+          <>
+            <SearchInput value={buscar} onChange={setBuscar} placeholder="Buscar por código o nombre" label="Buscar materia por código o nombre" />
+            <select value={docente} onChange={(e) => setDocente(e.target.value)} aria-label="Filtrar por docente" className={`${TOOLBAR_FIELD} md:w-64`}>
               <option value="">Todos los docentes</option>
               {opciones.map((o) => (
                 <option key={o.email} value={o.email}>
@@ -95,21 +105,16 @@ function AdminMaterias() {
                 </option>
               ))}
             </select>
-            <input
-              type="search"
-              value={buscar}
-              onChange={(e) => setBuscar(e.target.value)}
-              placeholder="Buscar por código o nombre"
-              aria-label="Buscar materia por código o nombre"
-              className={`${FIELD} py-2.5 flex-1 min-w-0`}
-            />
-            <p className="text-xs text-madera-500 md:ml-2 md:text-right shrink-0">
-              {plural(todos.length, 'materia', 'materias')} · {plural(grupos.length, 'grupo', 'grupos')} · {plural(asignados, 'estudiante asignado', 'estudiantes asignados')}
+            <p className={TABLE_COUNT}>
+              {plural(todos.length, 'materia', 'materias')} · {plural(grupos.length, 'grupo', 'grupos')} · {plural(asignados, 'estudiante', 'estudiantes')}
             </p>
-          </div>
-
-          {cursos.length === 0 ? (
-            <EmptyState title="Ninguna materia coincide con el filtro">
+          </>
+        }
+        empty={
+          grupos.length === 0 ? (
+            <TableEmpty title={`El periodo ${periodo} aún no tiene materias`}>Créalas con «Nueva materia». El docente se puede asignar ahora o después.</TableEmpty>
+          ) : (
+            <TableEmpty title="Ninguna materia coincide con el filtro">
               {filtrando && (
                 <button
                   onClick={() => {
@@ -121,27 +126,20 @@ function AdminMaterias() {
                   Quitar los filtros
                 </button>
               )}
-            </EmptyState>
-          ) : (
-            <ul className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-              {cursos.map(([codigo, delCurso]) => (
-                <CourseCard
-                  key={codigo}
-                  codigo={codigo}
-                  nombre={materias[codigo]}
-                  grupos={delCurso}
-                  // «+ Grupo» must compare against every group of the course, not only the filtered ones.
-                  todos={grupos.filter((g) => g.codigo === codigo)}
-                  opciones={opciones}
-                  docenteSugerido={docente}
-                  onOpen={(g) => setAbierto(g.id)}
-                />
-              ))}
-            </ul>
-          )}
-        </>
-      )}
+            </TableEmpty>
+          )
+        }
+        cursos={cursos}
+        grupos={grupos}
+        materias={materias}
+        opciones={opciones}
+        docenteSugerido={docente}
+        abrirTodo={filtrando}
+        onOpen={(g) => setAbierto(g.id)}
+        onEdit={setEditando}
+      />
 
+      {editando && <EditMateriaDialog key={editando} codigo={editando} opciones={opciones} onClose={() => setEditando(null)} />}
       {nueva && <NuevaMateriaDialog opciones={opciones} docenteSugerido={docente} onClose={() => setNueva(false)} />}
       {grupoAbierto && (
         <AsignarDialog
@@ -159,45 +157,144 @@ function AdminMaterias() {
 
 type Opcion = { email: string; name: string };
 
-type CourseCardProps = {
+type CourseTableProps = {
+  // Filters and counts of the toolbar, and what shows when no course matches.
+  toolbar: ReactNode;
+  empty: ReactNode;
+  // A teacher (or an administrator in «Mis materias») only reads: no menus, no new groups.
+  readOnly?: boolean;
+  cursos: [string, Grupo[]][];
+  // Every group of the period (a course's «+ Grupo» compares against all of them, not only the filtered ones).
+  grupos: Grupo[];
+  materias: Record<string, string>;
+  opciones: Opcion[];
+  docenteSugerido: string;
+  // Open every course (while filtering, so what matched is in view).
+  abrirTodo: boolean;
+  onOpen: (grupo: Grupo) => void;
+  onEdit: (codigo: string) => void;
+};
+
+// The courses of the period as a table: one row per course and, folded under it (accordion), the table of its groups.
+function CourseTable({ toolbar, empty, readOnly = false, cursos, grupos, materias, opciones, docenteSugerido, abrirTodo, onOpen, onEdit }: CourseTableProps) {
+  const { docenteName } = useAdminData();
+  const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set());
+  const alternar = (codigo: string) =>
+    setAbiertos((current) => {
+      const next = new Set(current);
+      if (next.has(codigo)) next.delete(codigo);
+      else next.add(codigo);
+      return next;
+    });
+  const todosAbiertos = cursos.every(([codigo]) => abrirTodo || abiertos.has(codigo));
+
+  return (
+    <section className={TABLE_WRAP} aria-label="Materias">
+      <div className={TABLE_TOOLBAR}>
+        {toolbar}
+        {cursos.length > 0 && (
+        <button
+          onClick={() => setAbiertos(todosAbiertos ? new Set() : new Set(cursos.map(([codigo]) => codigo)))}
+          className="text-xs font-semibold text-madera-600 hover:text-madera-800 underline underline-offset-2 cursor-pointer whitespace-nowrap"
+        >
+          {todosAbiertos ? 'Cerrar todos los grupos' : 'Ver todos los grupos'}
+        </button>
+        )}
+      </div>
+      {cursos.length === 0 ? (
+        empty
+      ) : (
+      <table className={TABLE}>
+        <colgroup>
+          <col className="w-10" />
+          <col />
+          <col className="hidden md:table-column w-28" />
+          <col className="w-20 sm:w-24" />
+          <col className="hidden lg:table-column w-[28%]" />
+          <col className="hidden sm:table-column w-28" />
+          <col className="w-36 sm:w-40" />
+        </colgroup>
+        <thead className={THEAD}>
+          <tr>
+            <th className={`${TH} px-2`}>
+              <span className="sr-only">Abrir los grupos</span>
+            </th>
+            <th className={`${TH} px-3`}>Materia</th>
+            <th className={`${TH} px-3 hidden md:table-cell text-center`}>Código</th>
+            <th className={`${TH} px-3 text-center`}>Grupos</th>
+            <th className={`${TH} px-3 hidden lg:table-cell text-center`}>Docentes</th>
+            <th className={`${TH} px-3 hidden sm:table-cell text-center`}>Estudiantes</th>
+            <th className={`${TH} px-2`}>
+              <span className="sr-only">Opciones</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {cursos.map(([codigo, delCurso]) => {
+            const abierto = abrirTodo || abiertos.has(codigo);
+            const estudiantes = new Set(delCurso.flatMap((g) => g.estudiantes)).size;
+            const docentes = [...new Set(delCurso.map((g) => g.docente))];
+            const sinDocente = docentes.includes('');
+            const nombres = docentes.filter(Boolean).map(docenteName);
+            return (
+              <CourseRows
+                key={codigo}
+                readOnly={readOnly}
+                codigo={codigo}
+                nombre={materias[codigo]}
+                grupos={delCurso}
+                todos={grupos.filter((g) => g.codigo === codigo)}
+                opciones={opciones}
+                docenteSugerido={docenteSugerido}
+                abierto={abierto}
+                onToggle={() => alternar(codigo)}
+                onOpen={onOpen}
+                onEdit={() => onEdit(codigo)}
+                resumen={{ estudiantes, docentes: nombres, sinDocente }}
+              />
+            );
+          })}
+        </tbody>
+      </table>
+      )}
+    </section>
+  );
+}
+
+type CourseRowsProps = {
+  readOnly: boolean;
   codigo: string;
   nombre?: string;
-  // The groups shown (filtered) and every group of the course (for the next free number).
+  // The groups shown (filtered) and every group of the course (for a repeated number).
   grupos: Grupo[];
   todos: Grupo[];
   opciones: Opcion[];
   docenteSugerido: string;
+  abierto: boolean;
+  onToggle: () => void;
   onOpen: (grupo: Grupo) => void;
+  onEdit: () => void;
+  resumen: { estudiantes: number; docentes: string[]; sinDocente: boolean };
 };
 
-// A course with its groups as rows; a group is added from the card itself («+ Grupo») and removed with ✕ after a confirmation.
-function CourseCard({ codigo, nombre, grupos, todos, opciones, docenteSugerido, onOpen }: CourseCardProps) {
+// A course: its row and, when open, one row per group right under it, in the same columns (group in «Materia»,
+// group code in «Código», its teacher in «Docentes», its students in «Estudiantes»), then a row to add a group.
+function CourseRows({ readOnly, codigo, nombre, grupos, todos, opciones, docenteSugerido, abierto, onToggle, onOpen, onEdit, resumen }: CourseRowsProps) {
   const { periodo, docenteName } = useAdminData();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
   const [agregando, setAgregando] = useState(false);
   const [numero, setNumero] = useState('');
   const [docente, setDocente] = useState('');
+  // The group whose teacher is being changed, and the one being removed (each in its dialog).
+  const [docenteDe, setDocenteDe] = useState<Grupo | null>(null);
+  const [quitando, setQuitando] = useState<Grupo | null>(null);
+  const navigate = useNavigate();
 
-  const run = async (action: () => Promise<void>, log: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      return true;
-    } catch (err) {
-      console.error(log, err);
-      setError(failure);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const abrir = () => {
+  const abrirAgregar = () => {
+    if (!abierto) onToggle();
     setAgregando(true);
-    setNumero(nextGrupo(todos));
+    setNumero('');
     // The filtered teacher first, else the one who already teaches this course.
     setDocente(docenteSugerido || todos[todos.length - 1]?.docente || '');
     setError(null);
@@ -205,117 +302,370 @@ function CourseCard({ codigo, nombre, grupos, todos, opciones, docenteSugerido, 
 
   const agregar = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isGrupo(numero)) return setError('El grupo es un número, por ejemplo 02.');
+    if (!isGrupo(numero)) return setError('Escribe el número del grupo, por ejemplo 02.');
     if (todos.some((g) => Number(g.grupo) === Number(numero))) return setError(`El grupo ${numero.padStart(2, '0')} ya existe en esta materia.`);
-    if (!docente) return setError('Elige el docente del grupo.');
-    if (await run(() => saveGrupo(periodo, { codigo, nombre: '', grupo: numero, docente }), 'Could not add the group:')) setAgregando(false);
+    setBusy(true);
+    setError(null);
+    try {
+      await saveGrupo(periodo, { codigo, nombre: '', grupo: numero, docente });
+      setAgregando(false);
+    } catch (err) {
+      console.error('Could not add the group:', err);
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const quitar = async (id: string) => {
-    if (await run(() => removeGrupo(periodo, id), 'Could not remove the group:')) setRemoving(null);
-  };
-
-  const estudiantes = grupos.reduce((n, g) => n + g.estudiantes.length, 0);
-
+  // Group rows sit a step in, on a lighter tone, with a line joining them to their course.
+  const sub = 'bg-papel-100/70';
   return (
-    <li className={`${CARD} overflow-hidden`}>
-      <div className="flex items-start justify-between gap-3 px-4 pt-3.5 pb-3">
-        <div className="min-w-0">
-          <h2 className="font-serif font-bold text-lg text-madera-800 leading-tight">{nombre || 'Materia sin nombre'}</h2>
-          <p className="text-xs text-madera-500 mt-0.5">
-            <span className="font-mono">{codigo}</span> · {plural(grupos.length, 'grupo', 'grupos')} · {plural(estudiantes, 'estudiante', 'estudiantes')}
-          </p>
-        </div>
-        {!agregando && (
-          <button onClick={abrir} disabled={busy} className={`${SMALL_BUTTON} text-madera-700 hover:bg-papel-300 border border-papel-400`}>
-            + Grupo
+    <>
+      <tr className={`border-b border-papel-300 transition-colors ${abierto ? 'bg-papel-200/50' : 'hover:bg-papel-100'}`}>
+        <td className="py-3 px-2 text-center align-middle">
+          <button
+            onClick={onToggle}
+            aria-expanded={abierto}
+            aria-label={`${abierto ? 'Cerrar' : 'Ver'} los grupos de ${nombre || codigo}`}
+            className="w-8 h-8 text-madera-600 hover:bg-papel-300 flex items-center justify-center cursor-pointer"
+          >
+            <svg className={`w-4 h-4 transition-transform ${abierto ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M9 5l7 7-7 7" />
+            </svg>
           </button>
-        )}
-      </div>
-
-      <ul className="divide-y divide-papel-300 border-t border-papel-300">
-        {grupos.map((g) => (
-          <li key={g.id} className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 bg-papel-100">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-madera-800">Grupo {g.grupo}</p>
-              <p className="text-xs text-madera-500 truncate" title={g.docente}>
-                {g.docente ? docenteName(g.docente) : 'Sin docente'} · {plural(g.estudiantes.length, 'estudiante', 'estudiantes')}
-              </p>
-            </div>
-            <span className="flex items-center gap-1 shrink-0">
-              {removing === g.id ? (
-                <>
-                  <span className="text-xs text-carmesi font-semibold mr-1">¿Quitar el grupo?</span>
-                  <button onClick={() => void quitar(g.id)} disabled={busy} className={`${SMALL_BUTTON} bg-carmesi text-papel-50`}>
-                    Quitar
-                  </button>
-                  <button onClick={() => setRemoving(null)} disabled={busy} className={`${SMALL_BUTTON} border border-madera-400 text-madera-700`}>
-                    No
-                  </button>
-                </>
-              ) : (
-                <>
-                  <Link
-                    to={`/admin/estudiantes?grupo=${encodeURIComponent(g.id)}`}
-                    className={`${SMALL_BUTTON} border border-papel-400 text-madera-700 hover:bg-papel-300`}
-                    title="Ver el avance en el juego de los estudiantes de este grupo"
-                  >
-                    Avance
-                  </Link>
-                  <button onClick={() => onOpen(g)} className={`${SMALL_BUTTON} bg-madera-600 hover:bg-madera-700 text-papel-100`} title="Asignar o quitar los estudiantes del grupo">
-                    Estudiantes
-                  </button>
-                  <button
-                    onClick={() => setRemoving(g.id)}
-                    aria-label={`Quitar el grupo ${g.grupo} de ${codigo}`}
-                    title="Quitar el grupo (su lista de estudiantes se pierde)"
-                    className="w-7 h-7 rounded-lg text-carmesi hover:bg-carmesi-claro text-xs cursor-pointer flex items-center justify-center"
-                  >
-                    ✕
-                  </button>
-                </>
-              )}
+        </td>
+        <td className="py-3 px-3 align-middle">
+          <button onClick={onToggle} className="text-left cursor-pointer min-w-0 w-full">
+            <span className="block font-bold text-madera-800 leading-tight break-words">{nombre || 'Materia sin nombre'}</span>
+            <span className="md:hidden block font-mono text-xs text-madera-500 mt-0.5">{codigo}</span>
+          </button>
+        </td>
+        <td className="hidden md:table-cell py-3 px-3 text-center align-middle">
+          <span className="font-mono text-xs font-semibold text-madera-800">{codigo}</span>
+        </td>
+        <td className="py-3 px-3 text-center align-middle font-semibold text-madera-800">{grupos.length}</td>
+        <td className="hidden lg:table-cell py-3 px-3 text-center align-middle text-xs">
+          {resumen.docentes.length > 0 && (
+            <span className="block truncate" title={resumen.docentes.join(', ')}>
+              {resumen.docentes.join(', ')}
             </span>
-          </li>
-        ))}
-        {agregando && (
-          <li className="px-4 py-2.5 bg-papel-100">
-            <form onSubmit={(event) => void agregar(event)} className="flex flex-wrap items-center gap-2">
-              <label className="text-sm font-semibold text-madera-800" htmlFor={`grupo-${codigo}`}>
-                Grupo
-              </label>
-              <input
-                id={`grupo-${codigo}`}
-                value={numero}
-                onChange={(e) => setNumero(e.target.value.replace(/\D/g, ''))}
-                inputMode="numeric"
-                maxLength={3}
-                autoFocus
-                className={`${SMALL_FIELD} w-16 font-mono`}
-                autoComplete="off"
-              />
-              <select value={docente} onChange={(e) => setDocente(e.target.value)} aria-label="Docente del grupo" className={`${SMALL_FIELD} flex-1 min-w-[10rem]`}>
-                <option value="">Docente…</option>
-                {opciones.map((o) => (
-                  <option key={o.email} value={o.email}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-              <span className="flex gap-2 ml-auto">
-                <button type="button" onClick={() => setAgregando(false)} disabled={busy} className={`${SMALL_BUTTON} text-madera-600 hover:bg-papel-200`}>
-                  Cancelar
+          )}
+          {resumen.sinDocente && <span className="block font-semibold text-carmesi">Grupos sin docente</span>}
+        </td>
+        <td className="hidden sm:table-cell py-3 px-3 text-center align-middle font-semibold text-madera-800">{resumen.estudiantes}</td>
+        <td className="py-3 px-2 text-right align-middle">
+          {!readOnly && (
+            <ActionMenu
+              label={`Opciones de ${nombre || codigo}`}
+              actions={[
+                { label: 'Editar materia', onClick: onEdit },
+                { label: 'Agregar grupo', onClick: abrirAgregar },
+              ]}
+            />
+          )}
+        </td>
+      </tr>
+
+      {abierto &&
+        grupos.map((g, index) => (
+          <tr key={g.id} className={`${sub} border-b border-papel-200 text-sm`}>
+            <td className="relative px-2 align-middle" aria-hidden="true">
+              {/* The line that hangs the groups from their course. */}
+              <span className={`absolute left-1/2 top-0 w-px bg-papel-400 ${index === grupos.length - 1 && readOnly ? 'h-1/2' : 'h-full'}`} />
+              <span className="absolute left-1/2 top-1/2 w-3 h-px bg-papel-400" />
+            </td>
+            <td className="py-2.5 px-3 align-middle">
+              <span className="block font-semibold text-madera-800">Grupo {g.grupo}</span>
+              {/* Under 1024 px there is no «Docentes» column: the teacher goes here. */}
+              <span className="lg:hidden block text-xs mt-0.5">
+                {g.docente ? <span className="text-madera-500">{docenteName(g.docente)}</span> : <span className="font-semibold text-carmesi">Sin docente</span>}
+              </span>
+            </td>
+            <td className="hidden md:table-cell py-2.5 px-3 text-center align-middle font-mono text-xs text-madera-500">{g.id}</td>
+            <td className="py-2.5 px-3" />
+            <td className="hidden lg:table-cell py-2.5 px-3 text-center align-middle">
+              {g.docente ? (
+                <span className="block truncate text-madera-800" title={g.docente}>
+                  {docenteName(g.docente)}
+                </span>
+              ) : readOnly ? (
+                <span className="text-xs font-semibold text-carmesi">Sin docente</span>
+              ) : (
+                <button onClick={() => setDocenteDe(g)} className="text-xs font-semibold text-carmesi hover:underline underline-offset-2 cursor-pointer">
+                  Sin docente · Asignar
                 </button>
+              )}
+            </td>
+            <td className="hidden sm:table-cell py-2.5 px-3 text-center align-middle font-semibold text-madera-800">{g.estudiantes.length}</td>
+            <td className="py-2.5 px-2 align-middle">
+              <span className="flex items-center justify-end gap-1">
+                {readOnly ? (
+                  <Link to={`/admin/estudiantes?grupo=${encodeURIComponent(g.id)}`} className={ROW_BUTTON} title="Ver los estudiantes del grupo y su avance en el juego">
+                    Ver estudiantes
+                  </Link>
+                ) : (
+                  <>
+                <button onClick={() => onOpen(g)} className={ROW_BUTTON} title="Asignar o quitar los estudiantes del grupo">
+                  Estudiantes
+                </button>
+                <ActionMenu
+                  label={`Opciones del grupo ${g.grupo} de ${nombre || codigo}`}
+                  actions={[
+                    { label: 'Ver avance en el juego', onClick: () => navigate(`/admin/estudiantes?grupo=${encodeURIComponent(g.id)}`) },
+                    { label: g.docente ? 'Cambiar docente' : 'Asignar docente', onClick: () => setDocenteDe(g) },
+                    { label: 'Quitar grupo', onClick: () => setQuitando(g), danger: true },
+                  ]}
+                />
+                  </>
+                )}
+              </span>
+            </td>
+          </tr>
+        ))}
+
+      {abierto && !readOnly && (
+        <tr className={`${sub} border-b border-papel-300`}>
+          <td className="relative px-2" aria-hidden="true">
+            {grupos.length > 0 && <span className="absolute left-1/2 top-0 w-px h-1/2 bg-papel-400" />}
+            {grupos.length > 0 && <span className="absolute left-1/2 top-1/2 w-3 h-px bg-papel-400" />}
+          </td>
+          <td colSpan={6} className="py-2 px-3">
+            {agregando ? (
+              <form onSubmit={(event) => void agregar(event)} className="flex flex-wrap items-center gap-2">
+                <label className="text-sm font-semibold text-madera-800" htmlFor={`grupo-${codigo}`}>
+                  Grupo
+                </label>
+                <input
+                  id={`grupo-${codigo}`}
+                  value={numero}
+                  onChange={(e) => setNumero(e.target.value.replace(/\D/g, ''))}
+                  inputMode="numeric"
+                  maxLength={3}
+                  autoFocus
+                  placeholder="02"
+                  className={`${SMALL_FIELD} w-16 font-mono`}
+                  autoComplete="off"
+                />
+                <select value={docente} onChange={(e) => setDocente(e.target.value)} aria-label="Docente del grupo" className={`${SMALL_FIELD} min-w-[12rem] max-w-xs`}>
+                  <option value="">Sin docente por ahora</option>
+                  {opciones.map((o) => (
+                    <option key={o.email} value={o.email}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
                 <button type="submit" disabled={busy} className={`${SMALL_BUTTON} bg-musgo-600 hover:bg-musgo-700 text-white`}>
                   Agregar
                 </button>
-              </span>
-            </form>
-          </li>
-        )}
-      </ul>
-      {error && <p className="px-4 py-2 text-xs text-carmesi border-t border-papel-300">{error}</p>}
-    </li>
+                <button type="button" onClick={() => setAgregando(false)} disabled={busy} className={`${SMALL_BUTTON} text-madera-600 hover:bg-papel-200`}>
+                  Cancelar
+                </button>
+                {error && <span className="basis-full text-xs text-carmesi">{error}</span>}
+              </form>
+            ) : (
+              <button onClick={abrirAgregar} className="text-xs font-semibold text-madera-600 hover:text-madera-800 cursor-pointer">
+                + Agregar grupo
+              </button>
+            )}
+          </td>
+        </tr>
+      )}
+
+      {docenteDe && <DocenteGrupoDialog grupo={docenteDe} nombre={nombre} opciones={opciones} onClose={() => setDocenteDe(null)} />}
+      {quitando && <QuitarGrupoDialog grupo={quitando} nombre={nombre} onClose={() => setQuitando(null)} />}
+    </>
+  );
+}
+
+// Assigns, changes or removes the teacher of one group.
+function DocenteGrupoDialog({ grupo, nombre, opciones, onClose }: { grupo: Grupo; nombre?: string; opciones: Opcion[]; onClose: () => void }) {
+  const { periodo } = useAdminData();
+  const [docente, setDocente] = useState(grupo.docente);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const guardar = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (docente !== grupo.docente) await setGrupoDocente(periodo, grupo.id, docente);
+      onClose();
+    } catch (err) {
+      console.error('Could not set the group teacher:', err);
+      setError(failure);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title={grupo.docente ? 'Cambiar docente' : 'Asignar docente'}
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void guardar()} disabled={busy} className={PRIMARY_BUTTON}>
+            {busy ? 'Guardando…' : 'Guardar'}
+          </button>
+        </>
+      }
+    >
+      <p className="text-sm">
+        <strong className="text-madera-800">{nombre || grupo.codigo}</strong> · Grupo {grupo.grupo} · Periodo {periodo}
+      </p>
+      <label className="block">
+        <span className="block text-xs font-semibold text-madera-600 mb-1">Docente</span>
+        <select value={docente} onChange={(e) => setDocente(e.target.value)} autoFocus className={`${FIELD} w-full cursor-pointer`}>
+          <option value="">Sin docente</option>
+          {opciones.map((o) => (
+            <option key={o.email} value={o.email}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="text-xs text-madera-500">Sus estudiantes no cambian. El docente elegido verá sus fichas desde «Mis estudiantes».</p>
+      {error && <p className="text-xs text-carmesi">{error}</p>}
+    </DialogShell>
+  );
+}
+
+// Removes a group of the period, after confirming (its list of students goes with it; their profiles stay).
+function QuitarGrupoDialog({ grupo, nombre, onClose }: { grupo: Grupo; nombre?: string; onClose: () => void }) {
+  const { periodo } = useAdminData();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const quitar = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await removeGrupo(periodo, grupo.id);
+      onClose();
+    } catch (err) {
+      console.error('Could not remove the group:', err);
+      setError(failure);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title="Quitar grupo"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void quitar()} disabled={busy} className={DANGER_BUTTON}>
+            {busy ? 'Quitando…' : 'Quitar grupo'}
+          </button>
+        </>
+      }
+    >
+      <p>
+        Vas a quitar el <strong>grupo {grupo.grupo}</strong> de <strong>{nombre || grupo.codigo}</strong> en el periodo {periodo}.
+      </p>
+      <p className="text-xs text-madera-500">
+        Se pierde su lista de {plural(grupo.estudiantes.length, 'estudiante asignado', 'estudiantes asignados')}. Los perfiles y el progreso de los estudiantes no
+        cambian, y la materia sigue en el catálogo.
+      </p>
+      {error && <p className="text-xs text-carmesi">{error}</p>}
+    </DialogShell>
+  );
+}
+
+// Edits a course: its name (in the catalogue) and the teacher of each of its groups in the period. Its code
+// identifies it and stays; to use another code, a new course is created.
+function EditMateriaDialog({ codigo, opciones, onClose }: { codigo: string; opciones: Opcion[]; onClose: () => void }) {
+  const { periodo, materias, grupos } = useAdminData();
+  const delCurso = useMemo(() => grupos.filter((g) => g.codigo === codigo).sort((a, b) => a.id.localeCompare(b.id)), [grupos, codigo]);
+  const [nombre, setNombre] = useState(materias[codigo] ?? '');
+  const [docentes, setDocentes] = useState<Record<string, string>>(() => Object.fromEntries(delCurso.map((g) => [g.id, g.docente])));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const guardar = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!nombre.trim()) return setError('Escribe el nombre de la materia.');
+    setBusy(true);
+    setError(null);
+    try {
+      if (nombre.trim() !== (materias[codigo] ?? '')) await renameMateria(codigo, nombre);
+      for (const g of delCurso) {
+        const elegido = docentes[g.id] ?? g.docente;
+        if (elegido !== g.docente) await setGrupoDocente(periodo, g.id, elegido);
+      }
+      onClose();
+    } catch (err) {
+      console.error('Could not edit the course:', err);
+      setError(failure);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title="Editar materia"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void guardar()} disabled={busy} className={PRIMARY_BUTTON}>
+            {busy ? 'Guardando…' : 'Guardar cambios'}
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={(event) => void guardar(event)} className="space-y-4">
+        <div className="grid grid-cols-[7rem_1fr] gap-3">
+          <label className="block">
+            <span className="block text-xs font-semibold text-madera-600 mb-1">Código</span>
+            <input value={codigo} readOnly disabled className={`${SMALL_FIELD} w-full font-mono opacity-70`} />
+          </label>
+          <label className="block">
+            <span className="block text-xs font-semibold text-madera-600 mb-1">Nombre</span>
+            <input value={nombre} onChange={(e) => setNombre(e.target.value)} autoFocus autoComplete="off" className={`${SMALL_FIELD} w-full`} />
+          </label>
+        </div>
+        <p className="text-xs text-madera-500 -mt-2">El nombre cambia en todos los periodos. El código identifica la materia y no se cambia.</p>
+
+        <div>
+          <h4 className={SECTION_TITLE}>Docente de cada grupo · {periodo}</h4>
+          {delCurso.length === 0 ? (
+            <p className="text-xs text-madera-500">Esta materia no tiene grupos en el periodo {periodo}.</p>
+          ) : (
+            <ul className="space-y-2">
+              {delCurso.map((g) => (
+                <li key={g.id} className="flex items-center gap-3">
+                  <span className="w-20 shrink-0 text-sm font-semibold text-madera-800">Grupo {g.grupo}</span>
+                  <select
+                    value={docentes[g.id] ?? ''}
+                    onChange={(e) => setDocentes((current) => ({ ...current, [g.id]: e.target.value }))}
+                    aria-label={`Docente del grupo ${g.grupo}`}
+                    className={`${SMALL_FIELD} flex-1 min-w-0`}
+                  >
+                    <option value="">Sin docente</option>
+                    {opciones.map((o) => (
+                      <option key={o.email} value={o.email}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+      {error && <p className="text-xs text-carmesi">{error}</p>}
+    </DialogShell>
   );
 }
 
@@ -324,18 +674,35 @@ function NuevaMateriaDialog({ opciones, docenteSugerido, onClose }: { opciones: 
   const { periodo, materias, grupos } = useAdminData();
   const [codigo, setCodigo] = useState('');
   const [nombre, setNombre] = useState('');
-  const [grupo, setGrupo] = useState('01');
+  const [grupo, setGrupo] = useState('');
   const [docente, setDocente] = useState(docenteSugerido);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const conocido = materias[normalizeCodigo(codigo)];
 
+  // A course of the catalogue fills in its name, and typing the name of a known course fills in its code. The group
+  // number is always typed by the administrator.
+  const elegirCodigo = (value: string) => {
+    const code = value.toUpperCase();
+    setCodigo(code);
+    const known = materias[normalizeCodigo(code)];
+    if (known) {
+      setNombre(known);
+    }
+  };
+  const escribirNombre = (value: string) => {
+    setNombre(value);
+    const match = Object.entries(materias).find(([, name]) => name.trim().toLowerCase() === value.trim().toLowerCase());
+    if (match && !codigo) {
+      setCodigo(match[0]);
+    }
+  };
+
   const guardar = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!isCodigoMateria(codigo)) return setError('El código de la materia son seis dígitos y una letra, por ejemplo 750047C.');
     if (!nombre.trim() && !conocido) return setError('Escribe el nombre de la materia.');
-    if (!isGrupo(grupo)) return setError('El grupo es un número, por ejemplo 01.');
-    if (!docente) return setError('Elige el docente del grupo.');
+    if (!isGrupo(grupo)) return setError('Escribe el número del grupo, por ejemplo 01.');
     const code = normalizeCodigo(codigo);
     if (grupos.some((g) => g.codigo === code && Number(g.grupo) === Number(grupo))) return setError(`El grupo ${grupo.padStart(2, '0')} de ${code} ya existe en este periodo.`);
     setBusy(true);
@@ -374,7 +741,7 @@ function NuevaMateriaDialog({ opciones, docenteSugerido, onClose }: { opciones: 
             <span className="block text-xs font-semibold text-madera-600 mb-1">Código</span>
             <input
               value={codigo}
-              onChange={(e) => setCodigo(e.target.value.toUpperCase())}
+              onChange={(e) => elegirCodigo(e.target.value)}
               placeholder="750047C"
               list="materias-catalogo"
               autoFocus
@@ -387,7 +754,7 @@ function NuevaMateriaDialog({ opciones, docenteSugerido, onClose }: { opciones: 
             <input
               value={grupo}
               onChange={(e) => setGrupo(e.target.value.replace(/\D/g, ''))}
-              placeholder="01"
+              placeholder="Ej: 01"
               inputMode="numeric"
               maxLength={3}
               autoComplete="off"
@@ -404,13 +771,22 @@ function NuevaMateriaDialog({ opciones, docenteSugerido, onClose }: { opciones: 
         </datalist>
         <label className="block">
           <span className="block text-xs font-semibold text-madera-600 mb-1">Nombre</span>
-          <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder={conocido || 'Nombre de la materia'} autoComplete="off" className={`${SMALL_FIELD} w-full`} />
-          {conocido && !nombre && <span className="block text-xs text-madera-500 mt-1">Materia ya registrada: {conocido}.</span>}
+          <input value={nombre} onChange={(e) => escribirNombre(e.target.value)} placeholder="Nombre de la materia" list="materias-nombres" autoComplete="off" className={`${SMALL_FIELD} w-full`} />
+          <datalist id="materias-nombres">
+            {Object.entries(materias).map(([each, name]) => (
+              <option key={each} value={name}>
+                {each}
+              </option>
+            ))}
+          </datalist>
+          {conocido && <span className="block text-xs text-madera-500 mt-1">Materia ya registrada: se le agrega un grupo nuevo.</span>}
         </label>
         <label className="block">
-          <span className="block text-xs font-semibold text-madera-600 mb-1">Docente</span>
+          <span className="block text-xs font-semibold text-madera-600 mb-1">
+            Docente <span className="font-normal text-madera-400">(opcional: se puede asignar después)</span>
+          </span>
           <select value={docente} onChange={(e) => setDocente(e.target.value)} className={`${SMALL_FIELD} w-full`}>
-            <option value="">Elige un docente…</option>
+            <option value="">Sin docente por ahora</option>
             {opciones.map((o) => (
               <option key={o.email} value={o.email}>
                 {o.name}
@@ -617,97 +993,47 @@ function RegistroChip({ registrado }: { registrado: boolean }) {
 
 // --- Teacher (read-only) ---
 
+// What a teacher sees (and an administrator in «Mis materias»): their own groups of the period in the same table,
+// read-only; each group opens its students in «Estudiantes».
 function DocenteMaterias() {
-  const { periodo, grupos, materias, users } = useAdminData();
-  const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set());
-  const nombres = useMemo(() => namesByEmail(users), [users]);
-  const cursos = byCourse(grupos);
+  const { periodo, grupos: todos, materias, user, isAdmin } = useAdminData();
+  const [buscar, setBuscar] = useState('');
+  const me = user.email.trim().toLowerCase();
+  // A teacher only receives their groups; an administrator receives every group, so theirs are picked out.
+  const grupos = useMemo(() => (isAdmin ? todos.filter((g) => g.docente === me) : todos), [isAdmin, todos, me]);
+  const q = buscar.trim().toLowerCase();
+  const cursos = byCourse(grupos.filter((g) => !q || g.codigo.toLowerCase().includes(q) || (materias[g.codigo] ?? '').toLowerCase().includes(q)));
   const total = new Set(grupos.flatMap((g) => g.estudiantes)).size;
-
-  const alternar = (id: string) =>
-    setAbiertos((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
   return (
     <>
-      <PageHeader
-        title="Mis materias"
-        description={`Tus grupos del periodo ${periodo} y quiénes están en cada uno. Las materias y los estudiantes los asigna un administrador.`}
+      <PageHeader title="Mis materias" description={`Tus grupos del periodo ${periodo} y sus estudiantes. Las materias y los estudiantes los asigna un administrador.`} />
+      <CourseTable
+        readOnly
+        toolbar={
+          <>
+            <SearchInput value={buscar} onChange={setBuscar} placeholder="Buscar por código o nombre" label="Buscar materia por código o nombre" />
+            <p className={TABLE_COUNT}>
+              {plural(byCourse(grupos).length, 'materia', 'materias')} · {plural(grupos.length, 'grupo', 'grupos')} · {plural(total, 'estudiante', 'estudiantes')}
+            </p>
+          </>
+        }
+        empty={
+          grupos.length === 0 ? (
+            <TableEmpty title={`No tienes grupos en el periodo ${periodo}`}>Cuando te asignen una materia, aparecerá aquí.</TableEmpty>
+          ) : (
+            <TableEmpty title="Ninguna materia coincide con la búsqueda" />
+          )
+        }
+        cursos={cursos}
+        grupos={grupos}
+        materias={materias}
+        opciones={[]}
+        docenteSugerido=""
+        abrirTodo={Boolean(q)}
+        onOpen={() => undefined}
+        onEdit={() => undefined}
       />
-      {grupos.length === 0 ? (
-        <EmptyState title={`No tienes grupos en el periodo ${periodo}`}>Cuando un administrador te asigne una materia, aparecerá aquí.</EmptyState>
-      ) : (
-        <>
-          <p className="text-xs text-madera-500 mb-3">
-            {plural(cursos.length, 'materia', 'materias')} · {plural(grupos.length, 'grupo', 'grupos')} · {plural(total, 'estudiante', 'estudiantes')}
-          </p>
-          <ul className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-            {cursos.map(([codigo, delCurso]) => (
-              <li key={codigo} className={`${CARD} overflow-hidden`}>
-                <div className="px-4 pt-3.5 pb-3">
-                  <h2 className="font-serif font-bold text-lg text-madera-800 leading-tight">{materias[codigo] || 'Materia sin nombre'}</h2>
-                  <p className="text-xs text-madera-500 mt-0.5">
-                    <span className="font-mono">{codigo}</span> · {plural(delCurso.length, 'grupo', 'grupos')}
-                  </p>
-                </div>
-                <ul className="divide-y divide-papel-300 border-t border-papel-300">
-                  {delCurso.map((g) => {
-                    const abierto = abiertos.has(g.id);
-                    const lista = [...g.estudiantes].sort((a, b) => (nombres.get(a) || a).localeCompare(nombres.get(b) || b, 'es'));
-                    return (
-                      <li key={g.id} className="bg-papel-100">
-                        <button
-                          onClick={() => alternar(g.id)}
-                          aria-expanded={abierto}
-                          aria-controls={`estudiantes-${g.id}`}
-                          className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-papel-200 transition cursor-pointer"
-                        >
-                          <span className="min-w-0">
-                            <span className="block text-sm font-semibold text-madera-800">Grupo {g.grupo}</span>
-                            <span className="block text-xs text-madera-500">{plural(g.estudiantes.length, 'estudiante', 'estudiantes')}</span>
-                          </span>
-                          <span aria-hidden="true" className={`text-madera-500 text-xs transition-transform ${abierto ? 'rotate-180' : ''}`}>
-                            ▼
-                          </span>
-                        </button>
-                        {abierto && (
-                          <div id={`estudiantes-${g.id}`} className="px-4 pb-3">
-                            <Link to={`/admin/estudiantes?grupo=${encodeURIComponent(g.id)}`} className="inline-block mb-2.5 text-xs font-semibold text-madera-600 hover:text-madera-800 underline underline-offset-2">
-                              Ver el avance de este grupo en el juego
-                            </Link>
-                            {lista.length === 0 ? (
-                              <p className="text-xs text-madera-500">Este grupo aún no tiene estudiantes.</p>
-                            ) : (
-                              <ul className="space-y-1.5">
-                                {lista.map((email) => {
-                                  const nombre = nombres.get(email);
-                                  return (
-                                    <li key={email} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-papel-300 bg-papel-50">
-                                      <div className="min-w-0">
-                                        {nombre && <p className="text-sm font-semibold text-madera-800 truncate">{nombre}</p>}
-                                        <p className="text-xs text-madera-500 break-all">{email}</p>
-                                      </div>
-                                      <RegistroChip registrado={nombre !== undefined} />
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            )}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
     </>
   );
 }

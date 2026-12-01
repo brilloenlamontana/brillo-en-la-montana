@@ -1,22 +1,33 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { addDocente, emailKey, isValidEmail, removeDocente, type DocenteRecord } from '@/services/adminService';
+import { addAdmin, addDocente, emailKey, isValidEmail, removeDocente, renameDocente, setDocenteActivo, type DocenteRecord } from '@/services/adminService';
 import { useAdminData } from '../adminDataContext';
-import { CARD, DANGER_BUTTON, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON, SMALL_BUTTON, SMALL_FIELD } from '../format';
-import { DialogShell, EmptyState, PageHeader, StatCard } from '../ui';
+import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
+import { ActionMenu, DialogShell, PageHeader, SearchInput, TableEmpty } from '../ui';
 
 // Teachers: who they are, what they teach in the period on screen and whether they have signed in yet. Only an
 // administrator reaches this page (AdminPage gates the route).
 
-type DocenteRow = DocenteRecord & { key: string; grupos: number; estudiantes: number; ingreso: boolean };
+type DocenteRow = DocenteRecord & { key: string; grupos: number; estudiantes: number; ingreso: boolean; inactivo: boolean; admin: boolean };
 
 const UNIVALLE_HINT = 'Usa su correo institucional (@correounivalle.edu.co): con esa cuenta inicia sesión.';
 
 export default function DocentesModule() {
-  const { docentes, grupos, users, periodo } = useAdminData();
+  const { docentes, grupos, users, periodo, admins } = useAdminData();
+  const adminEmails = useMemo(() => new Set(admins.map((a) => a.email)), [admins]);
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<DocenteRow | null>(null);
+  const [editing, setEditing] = useState<DocenteRow | null>(null);
+  const [toggling, setToggling] = useState<DocenteRow | null>(null);
+  const [promoting, setPromoting] = useState<DocenteRow | null>(null);
+  // The ⋮ menu of a teacher: editing, then (in red) deactivating or activating, and deleting.
+  const actionsOf = (r: DocenteRow) => [
+    { label: 'Editar', onClick: () => setEditing(r) },
+    ...(r.admin ? [] : [{ label: 'Hacer administrador', onClick: () => setPromoting(r) }]),
+    { label: r.inactivo ? 'Activar docente' : 'Desactivar docente', onClick: () => setToggling(r), danger: !r.inactivo },
+    { label: 'Eliminar docente', onClick: () => setRemoving(r), danger: true },
+  ];
 
   // A teacher "has signed in" once a profile with their email exists.
   const signedIn = useMemo(() => new Set(users.map((u) => emailKey(u.email))), [users]);
@@ -33,9 +44,11 @@ export default function DocentesModule() {
           // A student in two of their groups counts once.
           estudiantes: new Set(suyos.flatMap((g) => g.estudiantes)).size,
           ingreso: signedIn.has(key),
+          inactivo: d.activo === false,
+          admin: adminEmails.has(key),
         };
       }),
-    [docentes, grupos, signedIn],
+    [docentes, grupos, signedIn, adminEmails],
   );
 
   const visible = useMemo(() => {
@@ -44,8 +57,7 @@ export default function DocentesModule() {
     return rows.filter((r) => r.key.includes(q) || (r.name ?? '').toLowerCase().includes(q));
   }, [rows, search]);
 
-  const conGrupos = rows.filter((r) => r.grupos > 0).length;
-  const ingresaron = rows.filter((r) => r.ingreso).length;
+  const inactivos = rows.filter((r) => r.inactivo).length;
 
   return (
     <>
@@ -60,99 +72,71 @@ export default function DocentesModule() {
         }
       />
 
-      {rows.length === 0 ? (
-        <EmptyState title="Todavía no hay docentes">
-          <p>Crea el primero con su correo institucional; podrá entrar al panel en cuanto inicie sesión.</p>
-          <button onClick={() => setCreating(true)} className={`${PRIMARY_BUTTON} mx-auto mt-4`}>
-            Crear docente
-          </button>
-        </EmptyState>
-      ) : (
-        <div className="space-y-4 sm:space-y-5">
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-            <StatCard label="Docentes" value={rows.length} />
-            <StatCard label="Con grupos" value={conGrupos} sub={`En el periodo ${periodo}`} />
-            <StatCard label="Han ingresado" value={ingresaron} sub={ingresaron < rows.length ? `${rows.length - ingresaron} aún no` : 'Todos'} />
-          </div>
-
-          <section className={`${CARD} p-3 sm:p-4`}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar por nombre o correo"
-                aria-label="Buscar docente por nombre o correo"
-                className={`${SMALL_FIELD} w-full sm:max-w-xs`}
-              />
-              <p className="text-xs text-madera-500">
-                Grupos y estudiantes del periodo <strong className="text-madera-700">{periodo}</strong>
-              </p>
-            </div>
-
-            {visible.length === 0 ? (
-              <p className="py-10 text-center text-sm text-madera-400">Ningún docente coincide con «{search.trim()}».</p>
-            ) : (
-              <>
-                {/* Phones and tablets: one card per teacher. */}
-                <ul className="lg:hidden space-y-2.5">
-                  {visible.map((r) => (
-                    <li key={r.key} className="p-3 rounded-xl border border-papel-300 bg-papel-100">
-                      <div className="flex items-start justify-between gap-2">
-                        <DocenteName row={r} />
-                        <SignedInChip ingreso={r.ingreso} />
-                      </div>
-                      <p className="text-xs text-madera-600 mt-2">
-                        <Counts row={r} />
-                      </p>
-                      <div className="flex flex-wrap gap-2 mt-3">
-                        <Actions row={r} onRemove={() => setRemoving(r)} />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-
-                {/* Desktop: a fixed-layout table, so it never scrolls sideways. */}
-                <table className="hidden lg:table w-full table-fixed text-sm">
-                  <thead>
-                    <tr className="text-left text-[11px] uppercase tracking-wide text-madera-500 border-b border-papel-300">
-                      <th className="py-2 pr-3 font-bold">Docente</th>
-                      <th className="py-2 px-3 font-bold w-24 text-right">Grupos</th>
-                      <th className="py-2 px-3 font-bold w-28 text-right">Estudiantes</th>
-                      <th className="py-2 px-3 font-bold w-40">Acceso</th>
-                      <th className="py-2 pl-3 font-bold w-52 text-right">
-                        <span className="sr-only">Acciones</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visible.map((r) => (
-                      <tr key={r.key} className="border-b border-papel-200 last:border-0 align-middle">
-                        <td className="py-3 pr-3">
-                          <DocenteName row={r} />
-                        </td>
-                        <td className="py-3 px-3 text-right font-semibold text-madera-800">{r.grupos}</td>
-                        <td className="py-3 px-3 text-right font-semibold text-madera-800">{r.estudiantes}</td>
-                        <td className="py-3 px-3">
-                          <SignedInChip ingreso={r.ingreso} />
-                        </td>
-                        <td className="py-3 pl-3">
-                          <div className="flex justify-end gap-2">
-                            <Actions row={r} onRemove={() => setRemoving(r)} />
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </section>
+      <section className={TABLE_WRAP} aria-label="Docentes">
+        <div className={TABLE_TOOLBAR}>
+          <SearchInput value={search} onChange={setSearch} placeholder="Buscar por nombre o correo" label="Buscar docente por nombre o correo" />
+          <p className={TABLE_COUNT}>
+            {visible.length} {visible.length === 1 ? 'docente' : 'docentes'}
+            {inactivos > 0 && ` · ${inactivos} desactivado${inactivos === 1 ? '' : 's'}`} · grupos del periodo {periodo}
+          </p>
         </div>
-      )}
+        {rows.length === 0 ? (
+          <TableEmpty title="Todavía no hay docentes">Créalos con «Nuevo docente» y su correo institucional.</TableEmpty>
+        ) : visible.length === 0 ? (
+          <TableEmpty title="Ningún docente coincide con la búsqueda" />
+        ) : (
+          <table className={TABLE}>
+            <colgroup>
+              <col />
+              <col className="hidden sm:table-column w-24" />
+              <col className="hidden sm:table-column w-28" />
+              <col className="hidden md:table-column w-40" />
+              <col className="w-36" />
+            </colgroup>
+            <thead className={THEAD}>
+              <tr>
+                <th className={TH}>Docente</th>
+                <th className={`${TH} hidden sm:table-cell text-center`}>Grupos</th>
+                <th className={`${TH} hidden sm:table-cell text-center`}>Estudiantes</th>
+                <th className={`${TH} hidden md:table-cell text-center`}>Acceso</th>
+                <th className={TH}>
+                  <span className="sr-only">Acciones</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((r) => (
+                <tr key={r.key} className={TR}>
+                  <td className={TD}>
+                    <DocenteName row={r} />
+                    {/* Without the «Acceso» column the state goes under the name. */}
+                    <span className="md:hidden inline-block mt-1">
+                      <SignedInChip ingreso={r.ingreso} inactivo={r.inactivo} />
+                    </span>
+                  </td>
+                  <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{r.grupos}</td>
+                  <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{r.estudiantes}</td>
+                  <td className={`${TD} hidden md:table-cell text-center`}>
+                    <SignedInChip ingreso={r.ingreso} inactivo={r.inactivo} />
+                  </td>
+                  <td className={TD_ACTIONS}>
+                    <span className="flex justify-end items-center gap-1">
+                      <MateriasLink row={r} />
+                      <ActionMenu label={`Opciones de ${r.name || r.key}`} actions={actionsOf(r)} />
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
 
       {creating && <NuevoDocenteDialog onClose={() => setCreating(false)} />}
-      {removing && <QuitarRolDialog row={removing} periodo={periodo} onClose={() => setRemoving(null)} />}
+      {removing && <EliminarDialog row={removing} periodo={periodo} onClose={() => setRemoving(null)} />}
+      {editing && <EditarDialog key={editing.key} row={editing} onClose={() => setEditing(null)} />}
+      {toggling && <ActivoDialog row={toggling} onClose={() => setToggling(null)} />}
+      {promoting && <AdminDialog row={promoting} onClose={() => setPromoting(null)} />}
     </>
   );
 }
@@ -160,22 +144,17 @@ export default function DocentesModule() {
 function DocenteName({ row }: { row: DocenteRow }) {
   return (
     <div className="min-w-0">
-      <p className="font-semibold text-madera-800 truncate">{row.name || 'Sin nombre'}</p>
+      <p className="font-semibold text-madera-800 truncate flex items-center gap-2">
+        <span className="truncate">{row.name || 'Sin nombre'}</span>
+        {row.admin && <span className="shrink-0 px-2 py-0.5 rounded-md bg-madera-800 text-oro-300 text-[10px] font-bold uppercase tracking-wider">Admin</span>}
+      </p>
       <p className="text-xs text-madera-500 break-all">{row.key}</p>
     </div>
   );
 }
 
-function Counts({ row }: { row: DocenteRow }) {
-  return (
-    <>
-      <strong className="text-madera-800">{row.grupos}</strong> {row.grupos === 1 ? 'grupo' : 'grupos'} ·{' '}
-      <strong className="text-madera-800">{row.estudiantes}</strong> {row.estudiantes === 1 ? 'estudiante' : 'estudiantes'}
-    </>
-  );
-}
-
-function SignedInChip({ ingreso }: { ingreso: boolean }) {
+function SignedInChip({ ingreso, inactivo }: { ingreso: boolean; inactivo: boolean }) {
+  if (inactivo) return <span className="inline-block px-2.5 py-1 rounded-full bg-carmesi-claro text-carmesi text-xs font-bold whitespace-nowrap">Desactivado</span>;
   return ingreso ? (
     <span className="inline-block px-2.5 py-1 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold whitespace-nowrap">Ha ingresado</span>
   ) : (
@@ -183,20 +162,15 @@ function SignedInChip({ ingreso }: { ingreso: boolean }) {
   );
 }
 
-function Actions({ row, onRemove }: { row: DocenteRow; onRemove: () => void }) {
+function MateriasLink({ row }: { row: DocenteRow }) {
   return (
-    <>
-      <Link
-        to={`/admin/materias?docente=${encodeURIComponent(row.key)}`}
-        className={`${SMALL_BUTTON} bg-madera-600 hover:bg-madera-700 text-papel-100`}
-        title={`Materias y grupos de ${row.name || row.key}`}
-      >
-        Materias
-      </Link>
-      <button onClick={onRemove} className={`${SMALL_BUTTON} border border-carmesi text-carmesi hover:bg-carmesi-claro`} aria-label={`Quitar el rol de docente a ${row.name || row.key}`}>
-        Quitar rol
-      </button>
-    </>
+    <Link
+      to={`/admin/materias?docente=${encodeURIComponent(row.key)}`}
+      className={ROW_BUTTON}
+      title={`Materias y grupos de ${row.name || row.key}`}
+    >
+      Materias
+    </Link>
   );
 }
 
@@ -274,7 +248,7 @@ function NuevoDocenteDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function QuitarRolDialog({ row, periodo, onClose }: { row: DocenteRow; periodo: string; onClose: () => void }) {
+function EliminarDialog({ row, periodo, onClose }: { row: DocenteRow; periodo: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -286,14 +260,14 @@ function QuitarRolDialog({ row, periodo, onClose }: { row: DocenteRow; periodo: 
       onClose();
     } catch (err) {
       console.error('Could not remove the teacher:', err);
-      setError('No se pudo quitar el rol de docente. Revisa la conexión y los permisos de administrador.');
+      setError('No se pudo eliminar el docente. Revisa la conexión y los permisos de administrador.');
       setBusy(false);
     }
   };
 
   return (
     <DialogShell
-      title="Quitar rol de docente"
+      title="Eliminar docente"
       onClose={onClose}
       footer={
         <>
@@ -301,20 +275,180 @@ function QuitarRolDialog({ row, periodo, onClose }: { row: DocenteRow; periodo: 
             Cancelar
           </button>
           <button type="button" onClick={confirm} disabled={busy} className={DANGER_BUTTON}>
-            {busy ? 'Quitando…' : 'Quitar rol'}
+            {busy ? 'Eliminando…' : 'Eliminar docente'}
           </button>
         </>
       }
     >
       <p>
-        <strong>{row.name || row.key}</strong> dejará de entrar a este panel. Su perfil y su progreso en el juego no cambian.
+        <strong>{row.name || row.key}</strong> deja de ser docente y ya no podrá entrar a este panel. Su perfil y su progreso en el juego no cambian.
       </p>
+      <p className="text-xs text-madera-500">Si solo quieres impedirle la entrada por un tiempo, usa «Desactivar docente»: se puede revertir.</p>
       {row.grupos > 0 && (
         <p className="text-xs text-madera-600 bg-papel-100 p-3 rounded-xl border border-papel-300">
           Sus {row.grupos} {row.grupos === 1 ? 'grupo sigue asignado' : 'grupos siguen asignados'} a su correo en el periodo {periodo}, con sus estudiantes. Si
-          vuelve a ser docente, los recupera tal como estaban.
+          lo vuelves a crear con el mismo correo, los recupera tal como estaban.
         </p>
       )}
+      {error && (
+        <p role="alert" className="text-carmesi text-xs">
+          {error}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+// Renames a teacher. Their email is the key of the role and stays; when they sign in with their Univalle account the
+// name is replaced by the real one of that account anyway.
+function EditarDialog({ row, onClose }: { row: DocenteRow; onClose: () => void }) {
+  const [name, setName] = useState(row.name ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return setError('Escribe el nombre del docente.');
+    setBusy(true);
+    setError(null);
+    try {
+      await renameDocente(row.key, name);
+      onClose();
+    } catch (err) {
+      console.error('Could not rename the teacher:', err);
+      setError('No se pudo guardar. Revisa la conexión y los permisos de administrador.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title="Editar docente"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button type="submit" form="editar-docente" disabled={busy} className={PRIMARY_BUTTON}>
+            {busy ? 'Guardando…' : 'Guardar'}
+          </button>
+        </>
+      }
+    >
+      <form id="editar-docente" onSubmit={(event) => void submit(event)} className="grid gap-3" noValidate>
+        <label className="grid gap-1.5">
+          <span className="text-xs font-bold text-madera-600">Nombre</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre y apellidos" className={`${FIELD} w-full`} autoComplete="off" autoFocus />
+        </label>
+        <p className="text-xs text-madera-500">
+          Correo: <strong className="text-madera-700 break-all">{row.key}</strong>. El correo no se cambia: para usar otro, elimina el docente y créalo de nuevo.
+          {row.nameFromAccount || row.ingreso ? ' Cuando ingresa con su cuenta de Univalle, el nombre se actualiza con el de su cuenta.' : ' Cuando ingrese con su cuenta de Univalle, el nombre se cambiará por el de su cuenta.'}
+        </p>
+        {error && (
+          <p role="alert" className="text-carmesi text-xs">
+            {error}
+          </p>
+        )}
+      </form>
+    </DialogShell>
+  );
+}
+
+// Deactivating keeps everything (groups, students, the role itself) but closes the dashboard to the teacher until they
+// are activated again.
+function ActivoDialog({ row, onClose }: { row: DocenteRow; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const activar = row.inactivo;
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await setDocenteActivo(row.key, activar);
+      onClose();
+    } catch (err) {
+      console.error('Could not change the teacher state:', err);
+      setError('No se pudo guardar. Revisa la conexión y los permisos de administrador.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title={activar ? 'Activar docente' : 'Desactivar docente'}
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button type="button" onClick={() => void confirm()} disabled={busy} className={activar ? PRIMARY_BUTTON : DANGER_BUTTON}>
+            {busy ? 'Guardando…' : activar ? 'Activar' : 'Desactivar'}
+          </button>
+        </>
+      }
+    >
+      {activar ? (
+        <p>
+          <strong>{row.name || row.key}</strong> podrá volver a entrar al panel y ver las fichas de los estudiantes de sus grupos.
+        </p>
+      ) : (
+        <>
+          <p>
+            <strong>{row.name || row.key}</strong> no podrá entrar al panel mientras esté desactivado.
+          </p>
+          <p className="text-xs text-madera-500">Sus grupos y sus estudiantes se conservan. Puedes activarlo de nuevo cuando quieras.</p>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-carmesi text-xs">
+          {error}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+// A teacher can also be an administrator: they keep their groups and get full access to the dashboard.
+function AdminDialog({ row, onClose }: { row: DocenteRow; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await addAdmin(row.key, row.name ?? '');
+      onClose();
+    } catch (err) {
+      console.error('Could not make the teacher an administrator:', err);
+      setError('No se pudo guardar. Revisa la conexión y los permisos de administrador.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title="Hacer administrador"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button type="button" onClick={() => void confirm()} disabled={busy} className={PRIMARY_BUTTON}>
+            {busy ? 'Guardando…' : 'Hacer administrador'}
+          </button>
+        </>
+      }
+    >
+      <p>
+        <strong>{row.name || row.key}</strong> sigue siendo docente, con sus grupos, y además tendrá <strong>acceso total</strong> al panel: ver a todos los
+        estudiantes, restablecer su progreso y crear docentes y administradores.
+      </p>
+      <p className="text-xs text-madera-500">Se le puede quitar el rol de administrador desde «Administradores».</p>
       {error && (
         <p role="alert" className="text-carmesi text-xs">
           {error}

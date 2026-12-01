@@ -273,6 +273,26 @@ periodo académico en pantalla y rutas), `AdminData.tsx` (todo lo que leen los m
 - **Administrador:** ve a todos los estudiantes, exporta el CSV, **restablece los niveles** de un estudiante a la vez
   (menú ⋮ de su tarjeta o fila, o desde su ficha; no hay restablecimiento masivo), crea y quita **docentes** y
   **administradores**, y juega desde el panel («Jugar»: **continuar** su partida o **jugar desde cero**).
+- **Editar y eliminar:** cada estudiante y cada docente tiene un menú ⋮. Estudiante: «Ver ficha», «Editar datos»
+  (nombre, código, sede, facultad, programa y alias; el correo es su cuenta de Google y no cambia), «Restablecer
+  niveles» y «Eliminar estudiante» (borra su perfil y su progreso tras escribir `ELIMINAR`; su cuenta de Google no se
+  toca). Docente: «Editar», «Desactivar docente» (`activo: false`: no entra al panel, conserva sus grupos; se revierte
+  con «Activar») y «Eliminar docente».
+- **Nombre real:** el nombre que se escribe al crear un docente o un administrador es opcional; cuando esa persona
+  ingresa con su cuenta de Univalle se reemplaza por el de su cuenta, con cada nombre y apellido en mayúscula inicial
+  (`formatFullName`, `syncStaffName` en `adminService.ts`).
+- **Un administrador también puede ser docente:** desde «Docentes» (⋮ → «Hacer administrador») o desde
+  «Administradores» (⋮ → «Marcar como docente» / «Quitar como docente»). Sus grupos se ven en «Mis materias» y sus
+  estudiantes en «Mis estudiantes» (menú «Mi cuenta»), de solo lectura, igual que los ve un docente.
+- **Editar un periodo** (⋮ → «Editar periodo», con advertencia): corrige su nombre en todas partes: sus grupos pasan
+  al nombre nuevo, los estudiantes registrados en él quedan en el nuevo (`users/{uid}.periodo`) y, si era el actual,
+  el actual cambia (`renamePeriodo` en `periodoService.ts`).
+- **Tablas:** todas las listas del panel siguen el mismo estándar (`format.ts`: `TABLE_WRAP`, `TABLE_TOOLBAR`,
+  `TH`, `TD`…): búsqueda, filtros y número de registros arriba de la tabla; columnas de texto a la izquierda y cifras
+  centradas; la acción principal de la fila y su menú ⋮ al final; en pantallas angostas las columnas secundarias se
+  ocultan y su dato pasa bajo el nombre.
+- **Grupos sin docente:** una materia y sus grupos se pueden crear sin docente y asignárselo (o cambiarlo) después
+  desde la tarjeta de la materia.
 - **Otros administradores:** se crean por correo desde «Administradores» (colección `administradores/{correo}`),
   aunque la persona aún no haya ingresado. También son administradores quienes tienen `role: 'admin'` en su perfil y
   los de `VITE_ADMIN_EMAILS` (estos últimos solo se quitan del `.env`). Nadie puede quitarse el rol a sí mismo.
@@ -306,16 +326,26 @@ function isAdmin() {
     || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin'
     || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true);
 }
+// Al ingresar, un docente o un administrador creado por correo pone en su propio documento el nombre real de su cuenta.
+function ownNameOnly(email) {
+  return request.auth != null && request.auth.token.email.lower() == email
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nameFromAccount']);
+}
 match /administradores/{email} {
   allow read, write: if isAdmin();
+  allow read: if request.auth != null && request.auth.token.email.lower() == email;
+  allow update: if ownNameOnly(email);
 }
+// Un docente desactivado (activo: false) no entra al panel.
 function isDocente() {
   return request.auth != null
-    && exists(/databases/$(database)/documents/docentes/$(request.auth.token.email.lower()));
+    && exists(/databases/$(database)/documents/docentes/$(request.auth.token.email.lower()))
+    && get(/databases/$(database)/documents/docentes/$(request.auth.token.email.lower())).data.get('activo', true) == true;
 }
 match /docentes/{email} {
-  allow read: if isAdmin() || isDocente();
+  allow read: if isAdmin() || isDocente() || (request.auth != null && request.auth.token.email.lower() == email);
   allow write: if isAdmin();
+  allow update: if ownNameOnly(email);
 }
 match /config/periodos {
   allow read: if request.auth != null;   // el registro lee el periodo actual
@@ -336,10 +366,14 @@ match /materias/{codigo} {
 }
 match /users/{uid} {
   allow read: if request.auth != null && (request.auth.uid == uid || isAdmin() || isDocente());
-  // Además de lo que ya permitan las reglas: un administrador reescribe el progreso de cualquier jugador.
+  // Además de lo que ya permitan las reglas: un administrador reescribe el progreso de cualquier jugador, corrige su
+  // registro (nombre, código, sede, facultad, programa, alias) y puede eliminar su perfil.
   allow update: if isAdmin()
     && request.resource.data.diff(resource.data).affectedKeys()
-         .hasOnly(['progress', 'progressUpdatedAt', 'progressResetAt', 'lostCharacters', 'role', 'isAdmin']);
+         .hasOnly(['progress', 'progressUpdatedAt', 'progressResetAt', 'lostCharacters', 'role', 'isAdmin',
+                   'nombresApellidos', 'codigoEstudiantil', 'sedeCodigo', 'sedeNombre', 'facultadCodigo',
+                   'facultadNombre', 'programaCodigo', 'programaNombre', 'nickname', 'nicknameKey', 'periodo']);
+  allow delete: if isAdmin();
 }
 ```
 

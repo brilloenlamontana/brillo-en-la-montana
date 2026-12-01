@@ -20,7 +20,9 @@ import { getDesafio3Summary } from '@/game/challenges/desafio3/mission';
 import { countDerrotas, getCierreSummary } from '@/game/challenges/relatoCierre/mission';
 import { isDevUser, useAuthStore, type UserData } from '@/store/authStore';
 import { newGameProgress, normalizeProgress, STARS, useProgressStore, type GameProgress } from '@/store/progressStore';
+import { formatFullName } from '@/data/univalle';
 import { db } from './firebase';
+import { nicknameKey } from './userService';
 import { PERIODO_BASE } from './periodoService';
 
 // Admin dashboard data. NOTE: these checks only shape the interface; any signed-in browser can call Firestore, so the
@@ -80,6 +82,10 @@ export type StaffRole = 'admin' | 'docente';
 export interface DocenteRecord {
   email: string;
   name?: string;
+  // false while deactivated: the teacher keeps their groups but cannot open the dashboard (missing = active).
+  activo?: boolean;
+  // The name was taken from their Univalle account when they signed in (syncStaffName).
+  nameFromAccount?: boolean;
   createdAt?: string;
   createdBy?: string;
 }
@@ -91,7 +97,8 @@ async function isDocenteAccount(user: UserData): Promise<boolean> {
   if (isDevUser(user.uid)) return user.role === 'docente';
   if (!user.email) return false;
   try {
-    return (await getDoc(docenteRef(user.email))).exists();
+    const snapshot = await getDoc(docenteRef(user.email));
+    return snapshot.exists() && snapshot.data().activo !== false;
   } catch {
     return false;
   }
@@ -163,6 +170,9 @@ const devDocentes = new Map<string, DocenteRecord>([
 ]);
 // Administrators created from the dashboard in the sandbox.
 const devAdmins = new Map<string, Partial<AdminAccount>>();
+// Students edited or deleted from the dashboard in the sandbox.
+const devEdits = new Map<string, StudentEdit>();
+const devDeleted = new Set<string>();
 const devListeners = new Set<() => void>();
 const devChanged = () => devListeners.forEach((listener) => listener());
 
@@ -200,7 +210,7 @@ const devAdminRecords = (): AdminUserRecord[] => {
     progress: normalizeProgress(undefined),
     progressUpdatedAt: '2026-11-17T15:00:00.000Z',
   };
-  return [student, admin];
+  return [{ ...student, ...devEdits.get(DEV_STUDENT) }, admin].filter((each) => !devDeleted.has(each.uid));
 };
 
 const toRecord = (snapshot: QueryDocumentSnapshot): AdminUserRecord => {
@@ -431,6 +441,77 @@ export async function removeAdmin(admin: AdminAccount): Promise<void> {
   if (admin.uid && admin.sources.includes('perfil')) await setDoc(userRef(admin.uid), { role: 'student', isAdmin: false }, { merge: true });
 }
 
+// --- Editing and deleting ---
+
+// What an administrator may correct in a student's registration (the email is their Google account: it cannot change).
+export type StudentEdit = Partial<
+  Pick<AdminUserRecord, 'nombresApellidos' | 'codigoEstudiantil' | 'sedeCodigo' | 'sedeNombre' | 'facultadCodigo' | 'facultadNombre' | 'programaCodigo' | 'programaNombre' | 'nickname'>
+>;
+
+// Corrects a student's registration (merged: progress, consent and everything else stay). A new alias keeps its
+// search key (nicknameKey) next to it, as the character selection does.
+export async function updateStudent(uid: string, changes: StudentEdit): Promise<void> {
+  const clean = Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined)) as StudentEdit;
+  if (clean.nombresApellidos) clean.nombresApellidos = formatFullName(clean.nombresApellidos);
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    devEdits.set(uid, { ...devEdits.get(uid), ...clean });
+    devChanged();
+    return;
+  }
+  await setDoc(userRef(uid), { ...clean, ...(clean.nickname ? { nicknameKey: nicknameKey(clean.nickname) } : {}) }, { merge: true });
+}
+
+// Deletes a student's profile (users/{uid}): registration, Ley 1581 consent, character and progress. Their Google
+// account is not touched (only Firebase can delete it): if they sign in again they register from the start. Their
+// email stays in the groups it was assigned to, as «sin registrar».
+export async function deleteStudent(uid: string): Promise<void> {
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    devDeleted.add(uid);
+    devChanged();
+    return;
+  }
+  await deleteDoc(userRef(uid));
+}
+
+// Renames a teacher (the email is the key of the role: to change it, the teacher is deleted and created again).
+export async function renameDocente(email: string, name: string): Promise<void> {
+  const value = formatFullName(name);
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const current = devDocentes.get(emailKey(email));
+    if (current) devDocentes.set(emailKey(email), { ...current, name: value });
+    devChanged();
+    return;
+  }
+  await setDoc(docenteRef(email), { name: value }, { merge: true });
+}
+
+// Renames an administrator created from the dashboard.
+export async function renameAdmin(email: string, name: string): Promise<void> {
+  const value = formatFullName(name);
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const current = devAdmins.get(emailKey(email));
+    if (current) devAdmins.set(emailKey(email), { ...current, name: value });
+    devChanged();
+    return;
+  }
+  await setDoc(adminRef(email), { name: value }, { merge: true });
+}
+
+// When a teacher or an administrator created from the dashboard signs in, the name an administrator typed (or left
+// empty) is replaced by the real one of their Univalle account, written «Nombre Apellido» (formatFullName). Only that
+// field of their own docentes/administradores document is written, and only when it differs.
+export async function syncStaffName(user: UserData): Promise<void> {
+  if (isDevUser(user.uid) || !user.email || !user.name || user.name === 'Sin nombre') return;
+  const name = formatFullName(user.name);
+  const refs = [user.role === 'docente' ? docenteRef(user.email) : null, user.role === 'admin' ? adminRef(user.email) : null].filter(
+    (ref): ref is NonNullable<typeof ref> => ref !== null,
+  );
+  for (const ref of refs) {
+    const snapshot = await getDoc(ref);
+    if (snapshot.exists() && snapshot.data().name !== name) await setDoc(ref, { name, nameFromAccount: true }, { merge: true });
+  }
+}
+
 // --- Teachers (docentes) ---
 
 // Follows the teachers created by administrators. Returns the unsubscribe.
@@ -473,7 +554,19 @@ export async function addDocente(email: string, name: string): Promise<void> {
   await setDoc(docenteRef(email), record, { merge: true });
 }
 
-// Takes the teacher role away: only docentes/{email} goes; the person's profile and progress stay.
+// Deactivates a teacher (they cannot open the dashboard, their groups stay as they are) or activates them again.
+export async function setDocenteActivo(email: string, activo: boolean): Promise<void> {
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const current = devDocentes.get(emailKey(email));
+    if (current) devDocentes.set(emailKey(email), { ...current, activo });
+    devChanged();
+    return;
+  }
+  await setDoc(docenteRef(email), { activo }, { merge: true });
+}
+
+// Deletes a teacher: only docentes/{email} goes; the person's profile and progress stay, and their groups keep their
+// email (if the teacher is created again with it, they get them back).
 export async function removeDocente(email: string): Promise<void> {
   if (isDevUser(useAuthStore.getState().user?.uid)) {
     devDocentes.delete(emailKey(email));

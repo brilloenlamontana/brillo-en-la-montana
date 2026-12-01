@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { addPeriodo, isPeriodoId, nextPeriodo, PERIODO_BASE, setPeriodoActual } from '@/services/periodoService';
+import type { AdminUserRecord } from '@/services/adminService';
+import { addPeriodo, isPeriodoId, nextPeriodo, PERIODO_BASE, renamePeriodo, setPeriodoActual } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { CARD, DANGER_BUTTON, OPEN_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD } from '../format';
-import { DialogShell, EmptyState, PageHeader } from '../ui';
+import { CARD, DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
+import { ActionMenu, DialogShell, EmptyState, PageHeader } from '../ui';
 
 const SAVE_ERROR = 'No se pudo guardar. Revisa la conexión y los permisos de administrador.';
 
 // Academic periods: which one is current (where new registrations land), which one the panel shows, and new ones.
 export default function PeriodosModule() {
-  const { isAdmin, periodos, periodo, choosePeriodo, grupos, estudiantes, loadingUsers } = useAdminData();
+  const { isAdmin, periodos, periodo, choosePeriodo, grupos, estudiantes, loadingUsers, users } = useAdminData();
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
 
   if (!isAdmin) {
     return (
@@ -39,69 +41,91 @@ export default function PeriodosModule() {
         }
       />
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px] items-start">
+      <div className="max-w-4xl">
         <div className="space-y-4 min-w-0">
           {creating && <NuevoPeriodo sugerido={nextPeriodo(latest)} existentes={periodos.periodos} onDone={() => setCreating(false)} />}
 
-          <section className={`${CARD} p-3 sm:p-4`} aria-label="Lista de periodos">
-            <h2 className={SECTION_TITLE}>Periodos ({lista.length})</h2>
-            <ul className="space-y-2">
-              {lista.map((p) => {
-                const actual = p === periodos.actual;
-                const enPantalla = p === periodo;
-                return (
-                  <li
-                    key={p}
-                    className={`p-3 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      enPantalla ? 'border-oro-600 bg-oro-300/20' : 'border-papel-300 bg-papel-100'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-lg text-madera-800">{p}</span>
-                        {actual && <span className="px-2.5 py-0.5 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold">Actual</span>}
-                        {enPantalla && <span className="px-2.5 py-0.5 rounded-full bg-madera-800 text-oro-300 text-xs font-bold">En pantalla</span>}
-                        {p === PERIODO_BASE && <span className="px-2.5 py-0.5 rounded-full bg-papel-200 text-madera-600 text-xs font-semibold">Base</span>}
-                      </div>
-                      <p className="text-xs text-madera-500 mt-1">
-                        {!enPantalla
-                          ? 'Ábrelo en el panel para ver sus grupos y estudiantes.'
-                          : loadingUsers
-                            ? `${grupos.length} ${grupos.length === 1 ? 'grupo' : 'grupos'} · cargando estudiantes…`
-                            : `${grupos.length} ${grupos.length === 1 ? 'grupo' : 'grupos'} · ${estudiantes.length} ${estudiantes.length === 1 ? 'estudiante' : 'estudiantes'}`}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2 shrink-0">
-                      {!enPantalla && (
-                        <button onClick={() => choosePeriodo(p)} className={`${SMALL_BUTTON} border border-madera-400 text-madera-700 hover:bg-papel-300`}>
-                          Ver en el panel
-                        </button>
-                      )}
-                      {!actual && (
-                        <button onClick={() => setConfirming(p)} className={`${SMALL_BUTTON} bg-madera-600 hover:bg-madera-700 text-papel-100`}>
-                          Marcar como actual
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+          <section className={TABLE_WRAP} aria-label="Lista de periodos">
+            <div className={TABLE_TOOLBAR}>
+              <p className="text-xs text-madera-600">
+                Actual: <strong className="text-madera-800">{periodos.actual}</strong> · los estudiantes que se registran quedan en él.
+              </p>
+              <p className={TABLE_COUNT}>
+                {lista.length} {lista.length === 1 ? 'periodo' : 'periodos'}
+              </p>
+            </div>
+            <table className={TABLE}>
+              <colgroup>
+                <col className="w-32 sm:w-40" />
+                <col />
+                <col className="hidden sm:table-column w-24" />
+                <col className="hidden sm:table-column w-28" />
+                <col className="w-16" />
+              </colgroup>
+              <thead className={THEAD}>
+                <tr>
+                  <th className={TH}>Periodo</th>
+                  <th className={TH}>Estado</th>
+                  <th className={`${TH} hidden sm:table-cell text-center`}>Grupos</th>
+                  <th className={`${TH} hidden sm:table-cell text-center`}>Estudiantes</th>
+                  <th className={TH}>
+                    <span className="sr-only">Opciones</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {lista.map((p) => {
+                  const actual = p === periodos.actual;
+                  const enPantalla = p === periodo;
+                  return (
+                    <tr key={p} className={`${TR} ${enPantalla ? 'bg-oro-300/20' : ''}`}>
+                      <td className={`${TD} font-mono font-bold text-base text-madera-800`}>{p}</td>
+                      <td className={TD}>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {actual && <span className="px-2.5 py-0.5 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold">Actual</span>}
+                          {enPantalla && <span className="px-2.5 py-0.5 rounded-full bg-madera-800 text-oro-300 text-xs font-bold">En pantalla</span>}
+                          {!actual && !enPantalla && <span className="text-xs text-madera-400">—</span>}
+                        </span>
+                      </td>
+                      {/* Groups and students are only read for the period on screen. */}
+                      <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{enPantalla ? grupos.length : '—'}</td>
+                      <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>
+                        {!enPantalla ? '—' : loadingUsers ? '…' : estudiantes.length}
+                      </td>
+                      <td className={TD_ACTIONS}>
+                        <span className="flex justify-end">
+                        <ActionMenu
+                          label={`Opciones del periodo ${p}`}
+                          actions={[
+                            ...(!enPantalla ? [{ label: 'Ver en el panel', onClick: () => choosePeriodo(p) }] : []),
+                            ...(!actual ? [{ label: 'Marcar como actual', onClick: () => setConfirming(p) }] : []),
+                            { label: 'Editar periodo', onClick: () => setEditing(p), danger: true },
+                          ]}
+                        />
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </section>
         </div>
 
-        <aside className={`${CARD} p-4 text-sm text-madera-700 space-y-2.5`} aria-label="Cómo funcionan los periodos">
-          <h2 className={SECTION_TITLE}>Cómo funcionan</h2>
-          <p>
-            <strong>Periodo actual</strong> ({periodos.actual}): los estudiantes que se registran desde ahora quedan inscritos en él.
-          </p>
-          <p>
-            <strong>En pantalla</strong> ({periodo}): el que muestran Estudiantes, Docentes y Materias. Se cambia aquí o con el selector de la barra superior, sin afectar a nadie.
-          </p>
-          <p>Los estudiantes registrados antes de que existieran los periodos pertenecen al {PERIODO_BASE}.</p>
-        </aside>
       </div>
 
+      {editing && (
+        <EditarPeriodo
+          anterior={editing}
+          existentes={periodos.periodos}
+          esActual={editing === periodos.actual}
+          usuarios={users}
+          onDone={(nuevo) => {
+            if (nuevo && periodo === editing) choosePeriodo(nuevo);
+            setEditing(null);
+          }}
+        />
+      )}
       {confirming && <ConfirmarActual periodo={confirming} anterior={periodos.actual} onClose={() => setConfirming(null)} />}
     </>
   );
@@ -215,6 +239,96 @@ function ConfirmarActual({ periodo, anterior, onClose }: { periodo: string; ante
       </p>
       <p>Los estudiantes ya registrados, sus grupos y su progreso no cambian.</p>
       {periodo < anterior && <p className="text-carmesi font-semibold">Atención: {periodo} es anterior a {anterior}; los nuevos registros quedarían en un periodo pasado.</p>}
+      {error && (
+        <p role="alert" className="text-xs text-carmesi">
+          {error}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+// Corrects a period's name everywhere: its groups, the students registered in it and, if it is the current one, the
+// current period. Confirmed with a clear warning, since every module and every student record changes.
+function EditarPeriodo({
+  anterior,
+  existentes,
+  esActual,
+  usuarios,
+  onDone,
+}: {
+  anterior: string;
+  existentes: string[];
+  esActual: boolean;
+  usuarios: AdminUserRecord[];
+  onDone: (nuevo: string | null) => void;
+}) {
+  const [nuevo, setNuevo] = useState(anterior);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Who carries this period: stamped with it, or registered before periods existed when it is the base one.
+  const registrados = usuarios.filter((u) => (u.periodo || PERIODO_BASE) === anterior);
+  const id = nuevo.trim();
+  const valido = isPeriodoId(id) && id !== anterior && !existentes.includes(id);
+
+  const guardar = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!isPeriodoId(id)) return setError('Escribe el periodo como año-semestre, por ejemplo 2027-1.');
+    if (id === anterior) return setError('Es el mismo nombre.');
+    if (existentes.includes(id)) return setError(`El periodo ${id} ya existe.`);
+    setBusy(true);
+    setError(null);
+    try {
+      await renamePeriodo(anterior, id, registrados.map((u) => u.uid));
+      onDone(id);
+    } catch (err) {
+      console.error('Could not rename the period:', err);
+      setError(SAVE_ERROR);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title={`Editar periodo ${anterior}`}
+      onClose={() => !busy && onDone(null)}
+      footer={
+        <>
+          <button onClick={() => onDone(null)} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void guardar()} disabled={busy || !valido} className={DANGER_BUTTON}>
+            {busy ? 'Cambiando…' : `Cambiar a ${valido ? id : '…'}`}
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={(event) => void guardar(event)}>
+        <label className="block">
+          <span className="block text-xs font-semibold text-madera-600 mb-1">Nuevo nombre (año-semestre)</span>
+          <input
+            value={nuevo}
+            onChange={(e) => {
+              setNuevo(e.target.value);
+              setError(null);
+            }}
+            autoFocus
+            autoComplete="off"
+            className={`${FIELD} w-full sm:w-48 font-mono`}
+          />
+        </label>
+      </form>
+      <div role="alert" className="p-3.5 rounded-xl border border-carmesi/30 bg-carmesi-claro text-carmesi">
+        <p className="font-bold">El cambio se aplica en todo el panel</p>
+        <ul className="mt-1.5 text-xs leading-relaxed list-disc pl-4 space-y-0.5">
+          <li>Sus grupos de materias, con sus docentes y estudiantes, pasan al nuevo nombre.</li>
+          <li>
+            {registrados.length} {registrados.length === 1 ? 'estudiante registrado' : 'estudiantes registrados'} en {anterior} quedan en el nuevo periodo.
+          </li>
+          {esActual && <li>Es el periodo actual: los nuevos registros quedarán en el nuevo nombre.</li>}
+          <li>El progreso en el juego no cambia. Úsalo solo para corregir un nombre mal puesto.</li>
+        </ul>
+      </div>
       {error && (
         <p role="alert" className="text-xs text-carmesi">
           {error}

@@ -1,17 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { SEDES } from '@/data/univalle';
+import { FACULTADES_SORTED, programasOf, SEDES, SEDES_SORTED } from '@/data/univalle';
 import { getBonosSummary } from '@/game/challenges/bonos';
 import { getMissionSummary } from '@/game/challenges/desafio1/mission';
 import { getDesafio2Summary } from '@/game/challenges/desafio2/mission';
 import { getDesafio3Summary } from '@/game/challenges/desafio3/mission';
 import { countDerrotas, getCierreSummary } from '@/game/challenges/relatoCierre/mission';
-import { emailKey, exportUsersToCSV, resetPlayersProgress, type AdminUserRecord } from '@/services/adminService';
+import { deleteStudent, emailKey, exportUsersToCSV, resetPlayersProgress, updateStudent, type AdminUserRecord } from '@/services/adminService';
+import { isNicknameTaken } from '@/services/userService';
 import { PERIODO_BASE } from '@/services/periodoService';
 import { STARS } from '@/store/progressStore';
 import { useAdminData } from '../adminDataContext';
-import { CARD, DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, userMissions } from '../format';
-import { ConsentChip, DialogShell, Fact, GruposChips, MissionBar, MissionSection, PageHeader, PlayerMenu, RoleChip, UserBonuses, UserPhoto } from '../ui';
+import { DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TOOLBAR_FIELD, TR, userMissions } from '../format';
+import { ActionMenu, ConsentChip, DialogShell, Fact, GruposChips, MissionBar, MissionSection, PageHeader, RoleChip, SearchInput, TableEmpty, UserBonuses, UserPhoto } from '../ui';
 
 // Students (/admin/estudiantes): the students of the period on screen with their progress, live. An administrator
 // sees them all, narrows them by teacher, course group, sede or a search, opens each one's record, resets one
@@ -25,6 +26,7 @@ export default function EstudiantesModule() {
   // The filters live in the address, so a link from another module opens the list already narrowed.
   const searchQuery = params.get('q') ?? '';
   const docenteFilter = (isAdmin && params.get('docente')) || 'ALL';
+  const mine = isAdmin && docenteFilter === user.email.trim().toLowerCase();
   const grupoFilter = params.get('grupo') ?? 'ALL';
   const setFilter = (changes: Record<string, string>) =>
     setParams(
@@ -47,6 +49,15 @@ export default function EstudiantesModule() {
   const selectedUser = useMemo(() => users.find((u) => u.uid === selectedUserId) ?? null, [users, selectedUserId]);
   const setSelectedUser = (record: AdminUserRecord | null) => setSelectedUserId(record?.uid ?? null);
   const [resetTarget, setResetTarget] = useState<AdminUserRecord | null>(null);
+  const [editTarget, setEditTarget] = useState<AdminUserRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
+  // The ⋮ menu of a student: their record and correcting their data, then (apart, in red) resetting and deleting.
+  const studentActions = (u: AdminUserRecord) => [
+    { label: 'Ver ficha', onClick: () => setSelectedUser(u) },
+    { label: 'Editar datos', onClick: () => setEditTarget(u) },
+    { label: 'Restablecer niveles', onClick: () => setResetTarget(u), danger: true },
+    { label: 'Eliminar estudiante', onClick: () => setDeleteTarget(u), danger: true },
+  ];
 
   // The teachers with groups in the period (the teacher filter), and the groups the group filter offers.
   const docentesConGrupos = useMemo(
@@ -81,7 +92,7 @@ export default function EstudiantesModule() {
   }, [sinRegistrar, enFiltro, searchQuery]);
 
   const docenteEmails = useMemo(() => new Set(docentes.map((d) => emailKey(d.email))), [docentes]);
-  const hayFiltros = Boolean(searchQuery) || sedeFilter !== 'ALL' || docenteFilter !== 'ALL' || grupoFilter !== 'ALL';
+  const hayFiltros = Boolean(searchQuery) || sedeFilter !== 'ALL' || (docenteFilter !== 'ALL' && !mine) || grupoFilter !== 'ALL';
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -98,9 +109,9 @@ export default function EstudiantesModule() {
   return (
     <>
       <PageHeader
-        title={isAdmin ? 'Estudiantes' : 'Mis estudiantes'}
+        title={isAdmin && !mine ? 'Estudiantes' : 'Mis estudiantes'}
         description={
-          isAdmin
+          isAdmin && !mine
             ? `Registro y avance en el juego de los estudiantes del periodo ${periodo}, en tiempo real.`
             : `Avance en el juego de los estudiantes de tus grupos en el periodo ${periodo} (solo lectura).`
         }
@@ -127,40 +138,16 @@ export default function EstudiantesModule() {
       />
 
       <div className="space-y-4 sm:space-y-6">
-        {/* Search and filters */}
-        <section className={`${CARD} p-3 sm:p-4 flex flex-col xl:flex-row xl:items-center gap-3`}>
-          <div className="relative w-full xl:flex-1 xl:max-w-md">
-            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-madera-400">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-            </div>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar estudiante, código, correo o programa"
-              aria-label="Buscar estudiante"
-              className={`${FIELD} w-full pl-11 pr-9`}
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                aria-label="Borrar la búsqueda"
-                className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-madera-400 hover:text-madera-700 cursor-pointer text-sm"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 xl:flex xl:flex-wrap items-center gap-2.5 xl:ml-auto">
-            {isAdmin && (
+        {/* The students: one table at every width (columns step aside on narrow screens), with its search and filters on top. */}
+        <section className={TABLE_WRAP} aria-label="Estudiantes">
+          <div className={TABLE_TOOLBAR}>
+            <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Buscar estudiante, código, correo o programa" label="Buscar estudiante" />
+            {isAdmin && !mine && (
               <select
                 value={docenteFilter}
                 onChange={(e) => setFilter({ docente: e.target.value, grupo: 'ALL' })}
                 aria-label="Filtrar por docente"
-                className={`${FIELD} min-w-0 xl:max-w-[16rem] font-medium cursor-pointer`}
+                className={`${TOOLBAR_FIELD} md:w-52`}
               >
                 <option value="ALL">Todos los docentes</option>
                 {docentesConGrupos.map((email) => (
@@ -170,22 +157,15 @@ export default function EstudiantesModule() {
                 ))}
               </select>
             )}
-
-            <select
-              value={grupoFilter}
-              onChange={(e) => setFilter({ grupo: e.target.value })}
-              aria-label="Filtrar por materia y grupo"
-              className={`${FIELD} min-w-0 xl:max-w-[18rem] font-medium cursor-pointer`}
-            >
-              <option value="ALL">{isAdmin && docenteFilter === 'ALL' ? 'Todas las materias' : isAdmin ? 'Todos sus grupos' : 'Todos mis grupos'}</option>
+            <select value={grupoFilter} onChange={(e) => setFilter({ grupo: e.target.value })} aria-label="Filtrar por materia y grupo" className={`${TOOLBAR_FIELD} md:w-56`}>
+              <option value="ALL">{isAdmin && docenteFilter === 'ALL' ? 'Todas las materias' : 'Todos los grupos'}</option>
               {gruposDelFiltro.map((g) => (
                 <option key={g.id} value={g.id}>
                   {grupoLabel(g)}
                 </option>
               ))}
             </select>
-
-            <select value={sedeFilter} onChange={(e) => setSedeFilter(e.target.value)} aria-label="Filtrar por sede" className={`${FIELD} min-w-0 font-medium cursor-pointer`}>
+            <select value={sedeFilter} onChange={(e) => setSedeFilter(e.target.value)} aria-label="Filtrar por sede" className={`${TOOLBAR_FIELD} md:w-44`}>
               <option value="ALL">Todas las sedes</option>
               {SEDES.map((s) => (
                 <option key={s.codigo} value={s.codigo}>
@@ -193,212 +173,186 @@ export default function EstudiantesModule() {
                 </option>
               ))}
             </select>
-
             {hayFiltros && (
               <button
                 onClick={() => {
-                  setParams({}, { replace: true });
+                  setParams(mine ? { docente: docenteFilter } : {}, { replace: true });
                   setSedeFilter('ALL');
                 }}
-                className="text-sm font-semibold text-madera-600 hover:text-madera-800 underline underline-offset-4 cursor-pointer justify-self-start"
+                className="text-xs font-semibold text-madera-600 hover:text-madera-800 underline underline-offset-2 cursor-pointer self-start md:self-auto"
               >
                 Quitar filtros
               </button>
             )}
-          </div>
-        </section>
-
-        {/* Players: cards on phones and tablets, a table on wide screens */}
-        <section>
-          <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3 px-1">
-            <div className="flex items-center gap-2.5">
-              <h2 className="font-serif font-bold text-madera-800 text-lg">Lista</h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-papel-300 text-madera-700 text-xs font-bold">
-                {filteredUsers.length} {filteredUsers.length === 1 ? 'registro' : 'registros'}
-              </span>
-            </div>
-            {loadingUsers && (
-              <span className="text-sm text-carmesi flex items-center gap-2 font-medium animate-pulse">
-                <span className="w-2.5 h-2.5 rounded-full bg-carmesi" />
-                Cargando...
-              </span>
-            )}
+            <p className={TABLE_COUNT}>
+              {loadingUsers ? 'Cargando…' : `${filteredUsers.length} ${filteredUsers.length === 1 ? 'estudiante' : 'estudiantes'}`}
+            </p>
           </div>
 
           {filteredUsers.length === 0 ? (
-            <div className={`${CARD} py-12 px-4 text-center`}>
-              <p className="font-serif font-bold text-base text-madera-700">No se encontraron estudiantes</p>
-              <p className="text-sm text-madera-400 mt-1">Prueba cambiando los filtros o la búsqueda.</p>
-            </div>
+            <TableEmpty title={loadingUsers ? 'Cargando estudiantes…' : 'No se encontraron estudiantes'}>{!loadingUsers && 'Prueba cambiando los filtros o la búsqueda.'}</TableEmpty>
           ) : (
-            <>
-              {/* Cards (under 1536 px: the menu takes 256 px of the screen) */}
-              <ul className="2xl:hidden grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {filteredUsers.map((u) => (
-                  <li key={u.uid} className={`${CARD} p-3.5 flex flex-col gap-3`}>
-                    <div className="flex items-start gap-3">
-                      <UserPhoto record={u} />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-bold text-madera-800 leading-tight break-words">{u.nombresApellidos || u.name || 'Sin especificar'}</p>
-                        <p className="text-xs text-madera-500 break-all mt-0.5">{u.email}</p>
-                      </div>
-                      {isAdmin && <PlayerMenu record={u} onOpen={() => setSelectedUser(u)} onReset={() => setResetTarget(u)} />}
-                    </div>
-                    {gruposDe.has(emailKey(u.email)) && <GruposChips grupos={gruposDe.get(emailKey(u.email))!} />}
-
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                      <Fact label="Código">{u.codigoEstudiantil ? <span className="font-mono font-semibold">{u.codigoEstudiantil}</span> : <span className="text-carmesi font-medium">Pendiente</span>}</Fact>
-                      <Fact label="Sede">{u.sedeNombre || u.sedeCodigo || 'No asignada'}</Fact>
-                      <Fact label="Programa" wide>
-                        {u.programaNombre || u.programaCodigo || 'Sin programa'}
-                      </Fact>
-                      <Fact label="Personaje" wide>
-                        {u.avatarName ? `${u.nickname || 'Sin alias'} · ${u.avatarName} (${u.gender === 'male' ? 'M' : 'F'})` : <span className="italic text-madera-400">No seleccionado</span>}
-                      </Fact>
-                    </dl>
-
-                    <div className="space-y-2.5 rounded-xl bg-papel-100 border border-papel-300 p-3">
-                      {userMissions(u).map((mission) => (
-                        <MissionBar key={mission.title} mission={mission} titled />
-                      ))}
-                    </div>
-
-                    <UserBonuses record={u} row />
-
-                    <div className="flex items-center justify-between gap-3 pt-0.5">
-                      <span className="flex items-center gap-2 text-xs text-madera-500">
-                        Ley 1581
-                        <ConsentChip signed={Boolean(u.acceptedLaw1581)} />
-                      </span>
-                      <button onClick={() => setSelectedUser(u)} className={`${OPEN_BUTTON} px-5 py-2.5`}>
-                        Ver ficha
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Table (1536 px and up). Fixed layout: the columns share the width of the screen, so it never scrolls
-                  sideways; the student's code and consent go under their name, the course groups under the programme. */}
-              <div className={`${CARD} hidden 2xl:block overflow-hidden`}>
-                <table className="w-full table-fixed text-left text-sm text-madera-700 border-collapse">
-                  <colgroup>
-                    <col className="w-[23%]" />
-                    <col className="w-[17%]" />
-                    <col className="w-[11%]" />
-                    <col className="w-[12%]" />
-                    <col className="w-[12%]" />
-                    <col className="w-[12%]" />
-                    <col className="w-[13%]" />
-                    <col className="w-[8.5rem]" />
-                  </colgroup>
-                  <thead className="bg-papel-200 text-madera-600 font-bold border-b border-papel-300 uppercase tracking-wider text-xs">
-                    <tr>
-                      <th className="py-3.5 px-3">Estudiante</th>
-                      <th className="py-3.5 px-3">Sede y programa</th>
-                      <th className="py-3.5 px-3">Personaje</th>
-                      <th className="py-3.5 px-3">Misión 1: Pantano</th>
-                      <th className="py-3.5 px-3">Misión 2: Bosque</th>
-                      <th className="py-3.5 px-3">Misión 3 y cierre</th>
-                      <th className="py-3.5 px-3">Bonos</th>
-                      <th className="py-3.5 px-3 text-right">Ficha</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-papel-300">
-                    {filteredUsers.map((u) => (
-                      <tr key={u.uid} className="hover:bg-papel-100 transition-colors align-top">
-                        <td className="py-3.5 px-3">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <UserPhoto record={u} />
-                            <div className="min-w-0">
-                              <p className="font-bold text-madera-800 leading-tight break-words">{u.nombresApellidos || u.name || 'Sin especificar'}</p>
-                              <p className="text-xs text-madera-500 truncate mt-0.5" title={u.email}>
-                                {u.email}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                {u.codigoEstudiantil ? (
-                                  <span className="font-mono px-2 py-0.5 bg-papel-200 text-madera-800 rounded-md font-semibold text-xs" title="Código estudiantil">
-                                    {u.codigoEstudiantil}
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-carmesi bg-carmesi-claro px-2 py-0.5 rounded-md font-medium">Código pendiente</span>
-                                )}
-                                <span title="Autorización de datos (Ley 1581)">
-                                  <ConsentChip signed={Boolean(u.acceptedLaw1581)} />
+            <table className={TABLE}>
+              <colgroup>
+                <col />
+                <col className="hidden lg:table-column w-[18%]" />
+                <col className="hidden 2xl:table-column w-[10%]" />
+                <col className="hidden sm:table-column w-[22%] xl:w-[13%]" />
+                <col className="hidden xl:table-column w-[12%]" />
+                <col className="hidden xl:table-column w-[12%]" />
+                <col className="hidden 2xl:table-column w-[11%]" />
+                <col className={isAdmin ? 'w-[8.5rem]' : 'w-[6.5rem]'} />
+              </colgroup>
+              <thead className={THEAD}>
+                <tr>
+                  <th className={TH}>Estudiante</th>
+                  <th className={`${TH} hidden lg:table-cell`}>Sede y programa</th>
+                  <th className={`${TH} hidden 2xl:table-cell`}>Personaje</th>
+                  <th className={`${TH} hidden sm:table-cell text-center`}>Misión 1</th>
+                  <th className={`${TH} hidden xl:table-cell text-center`}>Misión 2</th>
+                  <th className={`${TH} hidden xl:table-cell text-center`}>Misión 3 y cierre</th>
+                  <th className={`${TH} hidden 2xl:table-cell text-center`}>Bonos</th>
+                  <th className={TH}>
+                    <span className="sr-only">Acciones</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredUsers.map((u) => {
+                  const misiones = userMissions(u);
+                  return (
+                    <tr key={u.uid} className={TR}>
+                      <td className={TD}>
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <UserPhoto record={u} />
+                          <div className="min-w-0">
+                            <p className="font-bold text-madera-800 leading-tight break-words">{u.nombresApellidos || u.name || 'Sin especificar'}</p>
+                            <p className="text-xs text-madera-500 truncate mt-0.5" title={u.email}>
+                              {u.email}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              {u.codigoEstudiantil ? (
+                                <span className="font-mono px-2 py-0.5 bg-papel-200 text-madera-800 rounded-md font-semibold text-xs" title="Código estudiantil">
+                                  {u.codigoEstudiantil}
                                 </span>
+                              ) : (
+                                <span className="text-xs text-carmesi bg-carmesi-claro px-2 py-0.5 rounded-md font-medium">Código pendiente</span>
+                              )}
+                              <span title="Autorización de datos (Ley 1581)">
+                                <ConsentChip signed={Boolean(u.acceptedLaw1581)} />
+                              </span>
+                            </div>
+                            {/* Without their columns: the groups under the name (and Mission 1 on phones). */}
+                            {gruposDe.has(emailKey(u.email)) && (
+                              <div className="lg:hidden mt-1.5">
+                                <GruposChips grupos={gruposDe.get(emailKey(u.email))!} />
                               </div>
+                            )}
+                            <div className="sm:hidden mt-2">
+                              <MissionBar mission={misiones[0]} titled />
                             </div>
                           </div>
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <p className="font-bold text-madera-800 text-sm leading-tight">{u.sedeNombre || u.sedeCodigo || 'No asignada'}</p>
-                          <p className="text-xs text-madera-500 mt-0.5 break-words" title={u.programaNombre}>
-                            {u.programaNombre || u.programaCodigo || 'Sin programa'}
-                          </p>
-                          {gruposDe.has(emailKey(u.email)) && (
-                            <div className="mt-1.5">
-                              <GruposChips grupos={gruposDe.get(emailKey(u.email))!} />
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          {u.avatarName ? (
-                            <div className="min-w-0">
-                              <p className="font-bold text-madera-800 text-sm truncate">{u.nickname || 'Sin alias'}</p>
-                              <p className="text-xs text-madera-500 mt-0.5 break-words">
-                                {u.avatarName} ({u.gender === 'male' ? 'M' : 'F'})
-                              </p>
-                            </div>
-                          ) : (
-                            <span className="text-sm text-madera-400 italic">No seleccionado</span>
-                          )}
-                        </td>
-                        {userMissions(u).map((mission) => (
-                          <td key={mission.title} className="py-3.5 px-3">
-                            <MissionBar mission={mission} />
-                          </td>
-                        ))}
-                        <td className="py-3.5 px-3">
-                          <UserBonuses record={u} />
-                        </td>
-                        <td className="py-3.5 px-3 text-right">
-                          <span className="inline-flex items-center gap-1">
-                            <button onClick={() => setSelectedUser(u)} className={`${OPEN_BUTTON} px-3 py-2 whitespace-nowrap`}>
-                              Ver ficha
-                            </button>
-                            {isAdmin && <PlayerMenu record={u} onOpen={() => setSelectedUser(u)} onReset={() => setResetTarget(u)} />}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
+                        </div>
+                      </td>
+                      <td className={`${TD} hidden lg:table-cell`}>
+                        <p className="font-bold text-madera-800 text-sm leading-tight">{u.sedeNombre || u.sedeCodigo || 'No asignada'}</p>
+                        <p className="text-xs text-madera-500 mt-0.5 break-words" title={u.programaNombre}>
+                          {u.programaNombre || u.programaCodigo || 'Sin programa'}
+                        </p>
+                        {gruposDe.has(emailKey(u.email)) && (
+                          <div className="mt-1.5">
+                            <GruposChips grupos={gruposDe.get(emailKey(u.email))!} />
+                          </div>
+                        )}
+                      </td>
+                      <td className={`${TD} hidden 2xl:table-cell`}>
+                        {u.avatarName ? (
+                          <div className="min-w-0">
+                            <p className="font-bold text-madera-800 text-sm truncate">{u.nickname || 'Sin alias'}</p>
+                            <p className="text-xs text-madera-500 mt-0.5 break-words">
+                              {u.avatarName} ({u.gender === 'male' ? 'M' : 'F'})
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-madera-400 italic">No seleccionado</span>
+                        )}
+                      </td>
+                      <td className={`${TD} hidden sm:table-cell`}>
+                        <MissionBar mission={misiones[0]} />
+                      </td>
+                      <td className={`${TD} hidden xl:table-cell`}>
+                        <MissionBar mission={misiones[1]} />
+                      </td>
+                      <td className={`${TD} hidden xl:table-cell`}>
+                        <MissionBar mission={misiones[2]} />
+                      </td>
+                      <td className={`${TD} hidden 2xl:table-cell`}>
+                        <UserBonuses record={u} />
+                      </td>
+                      <td className={TD_ACTIONS}>
+                        <span className="flex items-center justify-end gap-1">
+                          <button onClick={() => setSelectedUser(u)} className={ROW_BUTTON}>
+                            Ver ficha
+                          </button>
+                          {isAdmin && <ActionMenu label={`Opciones de ${u.nombresApellidos || u.name || u.email}`} actions={studentActions(u)} />}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </section>
 
         {pendientes.length > 0 && (
-          <section>
-            <div className="flex items-center gap-2.5 mb-2.5 sm:mb-3 px-1">
-              <h2 className="font-serif font-bold text-madera-800 text-lg">Asignados sin registrarse</h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-papel-300 text-madera-700 text-xs font-bold">{pendientes.length}</span>
-            </div>
-            <div className={`${CARD} p-3 sm:p-4`}>
-              <p className="text-xs text-madera-500 mb-2.5">
-                Correos asignados en el periodo {periodo} que todavía no han iniciado sesión ni se han registrado. Aparecerán en la lista apenas lo hagan.
+          <section className={TABLE_WRAP} aria-label="Asignados sin registrarse">
+            <div className={TABLE_TOOLBAR}>
+              <div>
+                <h2 className="font-serif font-bold text-madera-800 text-base">Asignados sin registrarse</h2>
+                <p className="text-xs text-madera-500">Correos de los grupos del periodo {periodo} que aún no ingresan al juego. Aparecen en la lista de arriba apenas se registran.</p>
+              </div>
+              <p className={TABLE_COUNT}>
+                {pendientes.length} {pendientes.length === 1 ? 'correo' : 'correos'}
               </p>
-              <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-                {pendientes.map((email) => (
-                  <li key={email} className="px-3 py-2 rounded-xl border border-papel-300 bg-papel-100 min-w-0">
-                    <p className="text-sm font-semibold text-madera-800 break-all">{email}</p>
-                    <p className="text-[11px] text-madera-500 mt-0.5 truncate">
-                      {(gruposDe.get(email) ?? []).map((g) => (isAdmin ? `${g.codigo}-${g.grupo} · ${docenteName(g.docente)}` : `${g.codigo}-${g.grupo}`)).join(' · ')}
-                    </p>
-                  </li>
-                ))}
-              </ul>
             </div>
+            <table className={TABLE}>
+              <colgroup>
+                <col />
+                <col className="hidden sm:table-column w-[40%]" />
+                {isAdmin && <col className="hidden lg:table-column w-[28%]" />}
+              </colgroup>
+              <thead className={THEAD}>
+                <tr>
+                  <th className={TH}>Correo</th>
+                  <th className={`${TH} hidden sm:table-cell`}>Materias</th>
+                  {isAdmin && <th className={`${TH} hidden lg:table-cell`}>Docente</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {pendientes.map((email) => {
+                  const suyos = gruposDe.get(email) ?? [];
+                  return (
+                    <tr key={email} className={TR}>
+                      <td className={`${TD} font-semibold text-madera-800 break-all`}>
+                        {email}
+                        <span className="sm:hidden block mt-1">
+                          <GruposChips grupos={suyos} />
+                        </span>
+                      </td>
+                      <td className={`${TD} hidden sm:table-cell`}>
+                        <GruposChips grupos={suyos} />
+                      </td>
+                      {isAdmin && (
+                        <td className={`${TD} hidden lg:table-cell text-xs text-madera-600`}>
+                          {[...new Set(suyos.map((g) => (g.docente ? docenteName(g.docente) : 'Sin docente')))].join(', ')}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </section>
         )}
       </div>
@@ -564,12 +518,20 @@ export default function EstudiantesModule() {
 
             <div className="p-3 sm:p-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-papel-300 bg-papel-200 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
               {isAdmin && selectedUser.uid !== user.uid && (
+                <>
+                <button
+                  onClick={() => setEditTarget(selectedUser)}
+                  className="w-full sm:w-auto py-3 sm:py-2.5 px-5 rounded-xl border border-madera-400 text-madera-700 hover:bg-papel-300 text-sm font-semibold transition cursor-pointer"
+                >
+                  Editar datos
+                </button>
                 <button
                   onClick={() => setResetTarget(selectedUser)}
                   className="w-full sm:w-auto py-3 sm:py-2.5 px-5 rounded-xl border border-carmesi text-carmesi hover:bg-carmesi-claro text-sm font-semibold transition cursor-pointer"
                 >
                   Restablecer niveles
                 </button>
+                </>
               )}
               <button onClick={() => setSelectedUser(null)} className={`${OPEN_BUTTON} w-full sm:w-auto py-3 sm:py-2.5 px-6`}>
                 Cerrar ficha
@@ -579,6 +541,16 @@ export default function EstudiantesModule() {
         </div>
       )}
       {isAdmin && resetTarget && <ResetDialog target={resetTarget} onClose={() => setResetTarget(null)} />}
+      {isAdmin && editTarget && <EditStudentDialog key={editTarget.uid} target={editTarget} onClose={() => setEditTarget(null)} />}
+      {isAdmin && deleteTarget && (
+        <DeleteStudentDialog
+          target={deleteTarget}
+          onClose={() => {
+            if (selectedUserId === deleteTarget.uid) setSelectedUserId(null);
+            setDeleteTarget(null);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -649,6 +621,227 @@ function ResetDialog({ target, onClose }: { target: AdminUserRecord; onClose: ()
           <p className="text-carmesi font-semibold">Esto no se puede deshacer.</p>
           {state === 'error' && <p className="text-carmesi text-xs">No se pudo restablecer. Revisa la conexión y los permisos de administrador e inténtalo de nuevo.</p>}
         </>
+      )}
+    </DialogShell>
+  );
+}
+
+// Corrects a student's registration: name, student code, sede, faculty, programme and alias. The email is their
+// Google account and cannot change here.
+function EditStudentDialog({ target, onClose }: { target: AdminUserRecord; onClose: () => void }) {
+  const [nombre, setNombre] = useState(target.nombresApellidos || target.name || '');
+  const [digitos, setDigitos] = useState((target.codigoEstudiantil ?? '').replace(/^20/, ''));
+  const [sede, setSede] = useState(target.sedeCodigo ?? '');
+  const [facultad, setFacultad] = useState(target.facultadCodigo ?? '');
+  const [programa, setPrograma] = useState(target.programaCodigo ?? '');
+  const [alias, setAlias] = useState(target.nickname ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const programas = useMemo(() => (sede && facultad ? programasOf(sede, facultad) : []), [sede, facultad]);
+
+  const guardar = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!nombre.trim()) return setError('Escribe los nombres y apellidos.');
+    if (!/^\d{7}$/.test(digitos)) return setError('El código estudiantil son 20 y 7 dígitos más (9 en total).');
+    const sedeObj = SEDES_SORTED.find((s) => s.codigo === sede);
+    const facObj = FACULTADES_SORTED.find((f) => f.codigo === facultad);
+    const progObj = programas.find((p) => p.codigo === programa);
+    if (!sedeObj || !facObj || !progObj) return setError('Elige la sede, la facultad y el programa académico.');
+    const nuevoAlias = alias.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      if (nuevoAlias && nuevoAlias !== (target.nickname ?? '') && (await isNicknameTaken(target.uid, nuevoAlias))) {
+        setError(`El alias «${nuevoAlias}» ya lo usa otro jugador.`);
+        setBusy(false);
+        return;
+      }
+      await updateStudent(target.uid, {
+        nombresApellidos: nombre,
+        codigoEstudiantil: `20${digitos}`,
+        sedeCodigo: sedeObj.codigo,
+        sedeNombre: sedeObj.nombre,
+        facultadCodigo: facObj.codigo,
+        facultadNombre: facObj.nombre,
+        programaCodigo: progObj.codigo,
+        programaNombre: progObj.nombre,
+        ...(nuevoAlias ? { nickname: nuevoAlias } : {}),
+      });
+      onClose();
+    } catch (err) {
+      console.error('Could not update the student:', err);
+      setError('No se pudieron guardar los cambios. Revisa la conexión y los permisos de administrador.');
+      setBusy(false);
+    }
+  };
+
+  const label = 'block text-xs font-semibold text-madera-600 mb-1';
+  return (
+    <DialogShell
+      title="Editar estudiante"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void guardar()} disabled={busy} className={PRIMARY_BUTTON}>
+            {busy ? 'Guardando…' : 'Guardar cambios'}
+          </button>
+        </>
+      }
+    >
+      <form onSubmit={(event) => void guardar(event)} className="space-y-3">
+        <p className="text-xs text-madera-500">
+          Correo: <strong className="text-madera-700 break-all">{target.email}</strong> (es su cuenta de Google y no se cambia aquí). Su progreso no cambia.
+        </p>
+        <label className="block">
+          <span className={label}>Nombres y apellidos</span>
+          <input value={nombre} onChange={(e) => setNombre(e.target.value)} className={`${FIELD} w-full`} autoComplete="off" autoFocus />
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="block">
+            <span className={label}>Código estudiantil</span>
+            <span className={`${FIELD} flex items-center gap-0.5 py-0 pr-1`}>
+              <span className="font-mono text-madera-500">20</span>
+              <input
+                value={digitos}
+                onChange={(e) => setDigitos(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                inputMode="numeric"
+                maxLength={7}
+                aria-label="Siete dígitos del código estudiantil"
+                className="flex-1 min-w-0 py-3 bg-transparent font-mono focus:outline-none"
+                autoComplete="off"
+              />
+            </span>
+          </label>
+          <label className="block">
+            <span className={label}>Alias en el juego</span>
+            <input value={alias} onChange={(e) => setAlias(e.target.value)} maxLength={24} className={`${FIELD} w-full`} autoComplete="off" />
+          </label>
+        </div>
+        <label className="block">
+          <span className={label}>Sede</span>
+          <select
+            value={sede}
+            onChange={(e) => {
+              setSede(e.target.value);
+              setPrograma('');
+            }}
+            className={`${FIELD} w-full cursor-pointer`}
+          >
+            <option value="">Elige una sede…</option>
+            {SEDES_SORTED.map((s) => (
+              <option key={s.codigo} value={s.codigo}>
+                {s.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className={label}>Facultad</span>
+          <select
+            value={facultad}
+            onChange={(e) => {
+              setFacultad(e.target.value);
+              setPrograma('');
+            }}
+            className={`${FIELD} w-full cursor-pointer`}
+          >
+            <option value="">Elige una facultad…</option>
+            {FACULTADES_SORTED.map((f) => (
+              <option key={f.codigo} value={f.codigo}>
+                {f.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className={label}>Programa académico</span>
+          <select value={programa} onChange={(e) => setPrograma(e.target.value)} disabled={programas.length === 0} className={`${FIELD} w-full cursor-pointer disabled:opacity-60`}>
+            <option value="">{programas.length ? 'Elige un programa…' : 'Primero elige sede y facultad'}</option>
+            {programas.map((p) => (
+              <option key={p.codigo} value={p.codigo}>
+                {p.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+      {error && (
+        <p role="alert" className="text-xs text-carmesi">
+          {error}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+// The word typed to confirm deleting a student.
+const CONFIRM_DELETE = 'ELIMINAR';
+
+// Deletes one student's profile, after typing ELIMINAR: it cannot be undone.
+function DeleteStudentDialog({ target, onClose }: { target: AdminUserRecord; onClose: () => void }) {
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = target.nombresApellidos || target.name || target.email;
+
+  const eliminar = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteStudent(target.uid);
+      onClose();
+    } catch (err) {
+      console.error('Could not delete the student:', err);
+      setError('No se pudo eliminar. Revisa la conexión y los permisos de administrador.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <DialogShell
+      title="Eliminar estudiante"
+      onClose={busy ? () => undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={busy} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button onClick={() => void eliminar()} disabled={busy || typed.trim().toUpperCase() !== CONFIRM_DELETE} className={DANGER_BUTTON}>
+            {busy ? 'Eliminando…' : 'Eliminar estudiante'}
+          </button>
+        </>
+      }
+    >
+      <div className="flex items-center gap-3 p-3 rounded-2xl border border-papel-300 bg-papel-100">
+        <UserPhoto record={target} />
+        <div className="min-w-0">
+          <p className="font-bold text-madera-800 leading-tight break-words">{name}</p>
+          <p className="text-xs text-madera-500 break-all">
+            {target.codigoEstudiantil ? `${target.codigoEstudiantil} · ` : ''}
+            {target.email}
+          </p>
+        </div>
+      </div>
+      <ul className="list-disc pl-5 space-y-1 text-xs text-madera-600">
+        <li>Se borran su registro, la autorización de la Ley 1581, su personaje y todo su progreso en el juego.</li>
+        <li>Su cuenta de Google no se toca: si vuelve a ingresar, empieza desde el registro.</li>
+        <li>Su correo sigue en los grupos donde estaba asignado y aparece como «sin registrar».</li>
+      </ul>
+      <label className="block">
+        <span className="block text-xs font-semibold text-madera-600 mb-1">
+          Escribe <strong className="font-mono">{CONFIRM_DELETE}</strong> para confirmar
+        </span>
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} className={`${FIELD} w-full font-mono`} autoComplete="off" autoFocus />
+      </label>
+      <p className="text-carmesi font-semibold">Esto no se puede deshacer.</p>
+      {error && (
+        <p role="alert" className="text-xs text-carmesi">
+          {error}
+        </p>
       )}
     </DialogShell>
   );
