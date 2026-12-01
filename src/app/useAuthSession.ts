@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/services/firebase';
-import { withStaffRole } from '@/services/adminService';
+import { syncStaffName, withStaffRole } from '@/services/adminService';
 import { watchProgressReset } from '@/services/progressService';
 import { basicProfile, fetchProfile } from '@/services/userService';
 import { useAuthStore } from '@/store/authStore';
@@ -34,7 +34,10 @@ export function useAuthSession() {
       try {
         const { user, progress } = await fetchProfile(firebaseUser);
         loadProgress(progress);
-        setSession(await withStaffRole(user));
+        const withRole = await withStaffRole(user);
+        setSession(withRole);
+        // A teacher or administrator created by email gets the real name of their account.
+        syncStaffName(withRole).catch((error) => console.error('Could not update the staff name:', error));
       } catch (error) {
         console.error('Could not read the player profile:', error);
         resetProgress();

@@ -86,3 +86,22 @@ export const SMALL_FIELD =
 
 export const PRIMARY_BUTTON =
   'py-2.5 px-4 bg-musgo-600 hover:bg-musgo-700 active:scale-[0.98] text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+
+// --- Tables: every list of the dashboard is built the same way (consistency and standards, Nielsen) ---
+// The table and its toolbar (search, filters, record count) live in one square panel.
+export const TABLE_WRAP = 'bg-papel-50 border border-papel-400 shadow-[0_2px_6px_rgba(62,39,35,0.12)] overflow-hidden';
+export const TABLE_TOOLBAR = 'flex flex-col md:flex-row md:flex-wrap md:items-center gap-2.5 p-3 border-b border-papel-300 bg-papel-100';
+// A filter of the toolbar.
+export const TOOLBAR_FIELD =
+  'py-2.5 px-3 bg-papel-50 border border-papel-400 rounded-lg text-base sm:text-sm text-madera-800 placeholder-madera-300 focus:outline-none focus:ring-2 focus:ring-oro-600/30 focus:border-oro-600 transition min-w-0';
+// How many records the table shows, at the right end of the toolbar.
+export const TABLE_COUNT = 'text-xs font-semibold text-madera-500 md:ml-auto whitespace-nowrap';
+export const TABLE = 'w-full table-fixed text-sm text-madera-700 border-collapse';
+export const THEAD = 'bg-papel-200 text-madera-600 border-b border-papel-300';
+// Header cells: text columns to the left, figures and states centred (add text-center), actions to the right.
+export const TH = 'py-3 px-4 text-xs font-bold uppercase tracking-wider text-left';
+export const TD = 'py-3 px-4 align-middle';
+export const TR = 'border-b border-papel-300 last:border-b-0 hover:bg-papel-100 transition-colors';
+// The last column: the row's main action (a small button) and its ⋮ menu.
+export const TD_ACTIONS = 'py-3 px-3 align-middle';
+export const ROW_BUTTON = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap bg-madera-600 hover:bg-madera-700 text-papel-100';

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { playAsStudent } from '@/app/onboarding';
 import { ManualButton } from '@/components/manual/UserManual';
+import { formatFullName } from '@/data/univalle';
 import { WorldBackdrop } from '@/components/WorldBackdrop';
 import { useNoMusic } from '@/game/engine/audio/useMenuMusic';
 import { claimFirstAdmin, hasAnyAdmin, staffRole, type StaffRole } from '@/services/adminService';
@@ -25,7 +26,9 @@ const PeriodosModule = lazy(() => import('./modules/PeriodosModule'));
 const AdministradoresModule = lazy(() => import('./modules/AdministradoresModule'));
 const JugarModule = lazy(() => import('./modules/JugarModule'));
 
-type NavItem = { path: string; label: string; icon: string; roles: StaffRole[]; element: ReactNode; docenteLabel?: string };
+// `mine` items are shortcuts to a module filtered to the signed-in administrator's own groups (an administrator may
+// teach too): they add no route of their own.
+type NavItem = { path: string; label: string; icon: string; roles: StaffRole[]; element: ReactNode; docenteLabel?: string; mine?: boolean };
 type NavSection = { title: string; items: NavItem[] };
 
 // Icons: 24×24 outline paths (stroke), like the rest of the dashboard.
@@ -54,7 +57,14 @@ const SECTIONS: NavSection[] = [
     ],
   },
   { title: 'Sistema', items: [{ path: 'administradores', label: 'Administradores', icon: ICONS.administradores, roles: ['admin'], element: <AdministradoresModule /> }] },
-  { title: 'Mi cuenta', items: [{ path: 'jugar', label: 'Jugar', icon: ICONS.jugar, roles: ['admin'], element: <JugarModule /> }] },
+  {
+    title: 'Mi cuenta',
+    items: [
+      { path: 'materias', label: 'Mis materias', icon: ICONS.materias, roles: ['admin'], element: null, mine: true },
+      { path: 'estudiantes', label: 'Mis estudiantes', icon: ICONS.estudiantes, roles: ['admin'], element: null, mine: true },
+      { path: 'jugar', label: 'Jugar', icon: ICONS.jugar, roles: ['admin'], element: <JugarModule /> },
+    ],
+  },
 ];
 
 function Icon({ d, className = 'w-5 h-5' }: { d: string; className?: string }) {
@@ -207,7 +217,8 @@ function AdminLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   const sections = SECTIONS.map((section) => ({ ...section, items: section.items.filter((item) => item.roles.includes(role)) })).filter((s) => s.items.length > 0);
-  const items = sections.flatMap((section) => section.items);
+  const items = sections.flatMap((section) => section.items).filter((item) => !item.mine);
+  const myEmail = user.email.trim().toLowerCase();
   const current = items.find((item) => location.pathname.replace(/\/+$/, '') === `/admin${item.path ? `/${item.path}` : ''}`) ?? items[0];
 
   // The drawer closes when another module is opened.
@@ -236,14 +247,19 @@ function AdminLayout() {
           <div key={section.title}>
             <p className="px-3 mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-papel-400">{section.title}</p>
             <ul className="space-y-0.5">
-              {section.items.map((item) => (
-                <li key={item.path}>
+              {section.items.map((item) => {
+                const to = item.path ? `/admin/${item.path}` : '/admin';
+                // A «mine» shortcut is lit when its module is filtered to me; the plain module item, when it is not.
+                const filteredToMe = new URLSearchParams(location.search).get('docente') === myEmail;
+                const active = location.pathname.replace(/\/+$/, '') === to && (item.mine ? filteredToMe : !filteredToMe || !isAdmin);
+                return (
+                <li key={`${item.path}${item.mine ? '-mine' : ''}`}>
                   <NavLink
-                    to={item.path ? `/admin/${item.path}` : '/admin'}
+                    to={item.mine ? `${to}?docente=${encodeURIComponent(myEmail)}` : to}
                     end
-                    className={({ isActive }) =>
+                    className={() =>
                       `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition ${
-                        isActive ? 'bg-oro-400 text-madera-900 shadow-sm' : 'text-papel-200 hover:bg-madera-700 hover:text-papel-50'
+                        active ? 'bg-oro-400 text-madera-900 shadow-sm' : 'text-papel-200 hover:bg-madera-700 hover:text-papel-50'
                       }`
                     }
                   >
@@ -251,7 +267,8 @@ function AdminLayout() {
                     <span>{!isAdmin && item.docenteLabel ? item.docenteLabel : item.label}</span>
                   </NavLink>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </div>
         ))}
@@ -268,7 +285,9 @@ function AdminLayout() {
             <div className="w-9 h-9 rounded-full bg-oro-400 text-madera-900 flex items-center justify-center text-sm font-bold shrink-0">{user.name.charAt(0) || 'A'}</div>
           )}
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold leading-tight truncate">{user.name}</p>
+            <p className="text-sm font-bold leading-tight truncate" title={formatFullName(user.name)}>
+              {formatFullName(user.name)}
+            </p>
             <p className="text-[11px] text-papel-300 truncate">{user.email}</p>
           </div>
           <button

@@ -1,4 +1,4 @@
-import { arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { isDevUser, useAuthStore } from '@/store/authStore';
 import { db } from './firebase';
 
@@ -53,6 +53,7 @@ const DEV_GRUPO = { id: '750047C-01', codigo: '750047C', grupo: '01', docente: D
 const dev = {
   periodos: new Set([PERIODO_BASE]),
   actual: PERIODO_BASE,
+  sinBase: false,
   materias: new Map([['750047C', 'Materia de prueba']]),
   grupos: new Map<string, Map<string, { id: string; codigo: string; grupo: string; docente: string; estudiantes: string[] }>>([
     [PERIODO_BASE, new Map([[DEV_GRUPO.id, DEV_GRUPO]])],
@@ -88,7 +89,9 @@ export function subscribeToPeriodos(onChange: (state: PeriodosState) => void): (
   if (isDev()) return devListen(() => onChange({ periodos: [...dev.periodos].sort(byPeriodo), actual: dev.actual }));
   let periodos: string[] = [];
   let actual = PERIODO_BASE;
-  const send = () => onChange({ periodos: [...new Set([PERIODO_BASE, actual, ...periodos])].sort(byPeriodo), actual });
+  // Once the base period was renamed (renamePeriodo), it is no longer listed by itself.
+  let sinBase = false;
+  const send = () => onChange({ periodos: [...new Set([...(sinBase ? [] : [PERIODO_BASE]), actual, ...periodos])].sort(byPeriodo), actual });
   const stopList = onSnapshot(
     collection(db, 'periodos'),
     (snapshot) => {
@@ -102,6 +105,7 @@ export function subscribeToPeriodos(onChange: (state: PeriodosState) => void): (
     (snapshot) => {
       const saved = snapshot.data()?.actual;
       actual = typeof saved === 'string' && isPeriodoId(saved) ? saved : PERIODO_BASE;
+      sinBase = snapshot.data()?.sinBase === true;
       send();
     },
     (error) => console.error('Could not read the current period:', error),
@@ -128,6 +132,50 @@ export async function addPeriodo(periodo: string): Promise<void> {
   }
   const by = useAuthStore.getState().user?.email;
   await setDoc(periodoRef(id), { createdAt: new Date().toISOString(), ...(by ? { createdBy: by } : {}) }, { merge: true });
+}
+
+// Corrects a period's name (2026-2 → 2027-1) everywhere: its course groups move to the new name, the students
+// registered in it are stamped with it (`uids`: the caller knows them, including those registered before periods
+// existed, who carry no period at all) and, if it was the current one, the new name becomes current. Writes in
+// batches of up to 400 operations.
+export async function renamePeriodo(anterior: string, nuevo: string, uids: string[]): Promise<void> {
+  const id = nuevo.trim();
+  if (!isPeriodoId(id) || id === anterior) throw new Error(`Invalid period: ${nuevo}`);
+  if (isDev()) {
+    dev.periodos.delete(anterior);
+    dev.periodos.add(id);
+    const grupos = dev.grupos.get(anterior);
+    dev.grupos.delete(anterior);
+    if (grupos) dev.grupos.set(id, grupos);
+    if (dev.actual === anterior) dev.actual = id;
+    if (anterior === PERIODO_BASE) dev.sinBase = true;
+    devChanged();
+    return;
+  }
+  const by = useAuthStore.getState().user?.email;
+  const config = (await getDoc(configRef())).data();
+  const actual = typeof config?.actual === 'string' ? config.actual : PERIODO_BASE;
+  const grupos = await getDocs(collection(db, 'periodos', anterior, 'grupos'));
+
+  type Op = (batch: ReturnType<typeof writeBatch>) => void;
+  const ops: Op[] = [
+    (b) => b.set(periodoRef(id), { createdAt: new Date().toISOString(), ...(by ? { createdBy: by } : {}), renombradoDe: anterior }, { merge: true }),
+    ...grupos.docs.map((each): Op => (b) => b.set(grupoRef(id, each.id), each.data())),
+    ...grupos.docs.map((each): Op => (b) => b.delete(each.ref)),
+    ...uids.map((uid): Op => (b) => b.update(doc(db, 'users', uid), { periodo: id })),
+    (b) => b.delete(periodoRef(anterior)),
+    (b) =>
+      b.set(
+        configRef(),
+        { ...(actual === anterior ? { actual: id } : {}), ...(anterior === PERIODO_BASE ? { sinBase: true } : {}), ...stamp() },
+        { merge: true },
+      ),
+  ];
+  for (let start = 0; start < ops.length; start += 400) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(start, start + 400)) op(batch);
+    await batch.commit();
+  }
 }
 
 // The period new registrations belong to from now on.
@@ -230,6 +278,31 @@ export async function saveGrupo(periodo: string, entry: { codigo: string; nombre
   }
   if (nombre) await setDoc(materiaRef(codigo), { nombre, ...stamp() }, { merge: true });
   await setDoc(grupoRef(periodo, id), { codigo, grupo, docente, ...stamp() }, { merge: true });
+}
+
+// Renames a course in the catalogue (every period shows the new name; its code, which identifies it, stays).
+export async function renameMateria(codigo: string, nombre: string): Promise<void> {
+  const code = normalizeCodigo(codigo);
+  const name = nombre.trim();
+  if (!name) throw new Error('A course needs a name.');
+  if (isDev()) {
+    dev.materias.set(code, name);
+    devChanged();
+    return;
+  }
+  await setDoc(materiaRef(code), { nombre: name, ...stamp() }, { merge: true });
+}
+
+// Gives a group its teacher, changes it, or leaves the group without one ('').
+export async function setGrupoDocente(periodo: string, id: string, docente: string): Promise<void> {
+  const email = docente.trim().toLowerCase();
+  if (isDev()) {
+    const grupo = dev.grupos.get(periodo)?.get(id);
+    if (grupo) grupo.docente = email;
+    devChanged();
+    return;
+  }
+  await updateDoc(grupoRef(periodo, id), { docente: email, ...stamp() });
 }
 
 // Deletes a group of a period (its list of students goes with it; the students' profiles are not touched).

@@ -81,7 +81,11 @@ export function AdminDataProvider({ role, children }: { role: StaffRole; childre
       record.role === 'admin' || adminEmails.has(emailKey(record.email)) ? 'admin' : docenteEmails.has(emailKey(record.email)) ? 'docente' : 'student',
     [docenteEmails, adminEmails],
   );
-  const docenteName = useCallback((email: string) => docentes.find((d) => emailKey(d.email) === email)?.name || email, [docentes]);
+  // A group's teacher may be a teacher or an administrator who also teaches.
+  const docenteName = useCallback(
+    (email: string) => docentes.find((d) => emailKey(d.email) === email)?.name || admins.find((a) => a.email === email)?.name || email,
+    [docentes, admins],
+  );
   const grupoLabel = useCallback((g: Grupo) => `${g.codigo}-${g.grupo}${materias[g.codigo] ? ` · ${materias[g.codigo]}` : ''}`, [materias]);
 
   const estudiantes = useMemo(

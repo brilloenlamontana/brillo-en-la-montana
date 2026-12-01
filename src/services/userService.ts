@@ -48,6 +48,11 @@ function toUserData(firebaseUser: User, data: DocumentData | undefined): UserDat
 export async function fetchProfile(firebaseUser: User): Promise<{ user: UserData; progress?: Partial<GameProgress> }> {
   const snapshot = await getDoc(userRef(firebaseUser.uid));
   const data = snapshot.exists() ? snapshot.data() : undefined;
+  // The Google picture is only known to the signed-in browser: its address (not the image) is kept on the profile so
+  // the admin dashboard can show it. Written when it changes and only on a profile that already exists (merged).
+  if (data && firebaseUser.photoURL && data.photoURL !== firebaseUser.photoURL) {
+    setDoc(userRef(firebaseUser.uid), { photoURL: firebaseUser.photoURL }, { merge: true }).catch((error) => console.error('Could not save the picture address:', error));
+  }
   return { user: toUserData(firebaseUser, data), progress: data?.progress };
 }
 
@@ -82,8 +87,11 @@ export type RegistrationData = Pick<
 // Returns the saved fields.
 export async function saveRegistration(uid: string, data: RegistrationData): Promise<Partial<UserData>> {
   const periodo = useAuthStore.getState().user?.periodo ?? (await currentPeriodo());
+  // The address of the Google picture, for the admin dashboard (see fetchProfile).
+  const photoURL = useAuthStore.getState().user?.photoURL;
   const saved = {
     ...data,
+    ...(photoURL ? { photoURL } : {}),
     email: (data.email ?? '').trim().toLowerCase(),
     periodo,
     acceptedLaw1581: true,

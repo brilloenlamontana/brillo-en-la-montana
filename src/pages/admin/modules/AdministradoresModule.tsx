@@ -1,39 +1,21 @@
 import { useMemo, useState } from 'react';
-import { addAdmin, emailKey, isValidEmail, removeAdmin, type AdminAccount, type AdminSource } from '@/services/adminService';
+import { addAdmin, addDocente, emailKey, isValidEmail, removeAdmin, removeDocente, renameAdmin, setDocenteActivo, type AdminAccount } from '@/services/adminService';
 import { isUnivalleEmail } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { CARD, DANGER_BUTTON, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON, SMALL_BUTTON, shortDate } from '../format';
-import { DialogShell, EmptyState, PageHeader, StatCard } from '../ui';
+import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON, shortDate, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
+import { ActionMenu, DialogShell, EmptyState, PageHeader, SearchInput, TableEmpty } from '../ui';
 
-// Administradores: who has full access to the dashboard, where each one's role comes from, and creating or removing
-// them. Only administrators reach this module (AdminPage guards the route; the check below is a second fence).
+// Administradores: who has full access to the dashboard, and creating, renaming or removing them. Only administrators
+// reach this module (AdminPage guards the route; the check below is a second fence). Where a role comes from is
+// technical and is not shown: an administrator only sees who they are and what they may do with each one.
 
-const SOURCE_LABEL: Record<AdminSource, string> = {
-  panel: 'Creado en el panel',
-  perfil: 'En su perfil',
-  configuracion: 'Archivo de configuración',
-};
+// Only the administrators created from this module keep a name of their own here; the others take it from their
+// account.
+const canRename = (admin: AdminAccount) => admin.sources.includes('panel');
 
-const SOURCE_TONE: Record<AdminSource, string> = {
-  panel: 'bg-musgo-50 text-musgo-700 border-musgo-200',
-  perfil: 'bg-papel-200 text-madera-700 border-papel-300',
-  configuracion: 'bg-oro-300/40 text-madera-800 border-oro-400',
-};
-
-const SOURCE_HELP: Record<AdminSource, string> = {
-  panel: 'Lo creó un administrador desde este módulo. Se puede quitar aquí.',
-  perfil: 'El rol está guardado en su perfil (por ejemplo, el primer administrador). Se puede quitar aquí.',
-  configuracion: 'Está en la lista VITE_ADMIN_EMAILS del archivo .env. Solo se quita editando ese archivo.',
-};
-
-// Why the remove button is off for an account (long for the tooltip, short for the line under it, since touch screens
-// have no hover), or null when it can be removed.
-function removeBlocked(admin: AdminAccount, isMe: boolean): { long: string; short: string } | null {
-  if (isMe) return { long: 'No puedes quitarte el rol a ti mismo: pídeselo a otro administrador.', short: 'No puedes quitarte el rol a ti mismo.' };
-  if (admin.sources.includes('configuracion'))
-    return { long: 'Este administrador está en el archivo de configuración (.env): se quita desde ese archivo.', short: 'Se quita desde el archivo .env.' };
-  return null;
-}
+// The signed-in administrator and the fixed ones (VITE_ADMIN_EMAILS) cannot be removed from here: their ⋮ menu just
+// does not offer it.
+const canRemove = (admin: AdminAccount, isMe: boolean) => !isMe && !admin.sources.includes('configuracion');
 
 function AdminPhoto({ admin }: { admin: AdminAccount }) {
   return admin.photoURL ? (
@@ -45,56 +27,80 @@ function AdminPhoto({ admin }: { admin: AdminAccount }) {
   );
 }
 
-function AdminRow({ admin, isMe, creator, onRemove }: { admin: AdminAccount; isMe: boolean; creator?: string; onRemove: () => void }) {
-  const blocked = removeBlocked(admin, isMe);
-  const reasonId = `admin-bloqueo-${admin.email}`;
+type DocenteState = 'activo' | 'inactivo' | 'no';
+
+function AdminRow({
+  admin,
+  isMe,
+  creator,
+  docente,
+  onRemove,
+  onEdit,
+  onDocente,
+}: {
+  admin: AdminAccount;
+  isMe: boolean;
+  creator?: string;
+  docente: DocenteState;
+  onRemove: () => void;
+  onEdit: () => void;
+  onDocente: () => void;
+}) {
+  const actions = [
+    ...(canRename(admin) ? [{ label: 'Editar nombre', onClick: onEdit }] : []),
+    { label: docente === 'activo' ? 'Quitar como docente' : 'Marcar como docente', onClick: onDocente },
+    ...(canRemove(admin, isMe) ? [{ label: 'Quitar rol de administrador', onClick: onRemove, danger: true }] : []),
+  ];
+  const docenteChip =
+    docente === 'activo' ? (
+      <span className="inline-block px-2.5 py-1 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold whitespace-nowrap">Docente</span>
+    ) : (
+      <span className="text-xs text-madera-400">—</span>
+    );
+  const ingresoChip = admin.uid ? (
+    <span className="inline-block px-2.5 py-1 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold whitespace-nowrap">Ha ingresado</span>
+  ) : (
+    <span className="inline-block px-2.5 py-1 rounded-full bg-papel-200 text-madera-500 text-xs font-bold whitespace-nowrap">Aún no ingresa</span>
+  );
   return (
-    <li className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-      <div className="flex items-start gap-3 min-w-0 flex-1">
-        <AdminPhoto admin={admin} />
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-semibold text-madera-800 break-words">{admin.name || 'Sin nombre'}</span>
-            {isMe && <span className="px-2 py-0.5 rounded-md bg-madera-800 text-oro-300 text-[11px] font-bold uppercase tracking-wider">Tú</span>}
-            {!admin.uid && <span className="px-2 py-0.5 rounded-md bg-papel-200 text-madera-500 text-[11px] font-semibold">Aún no ingresa</span>}
-          </p>
-          <p className="text-sm text-madera-500 break-all">{admin.email}</p>
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {admin.sources.map((source) => (
-              <span key={source} className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${SOURCE_TONE[source]}`}>
-                {SOURCE_LABEL[source]}
-              </span>
-            ))}
-          </div>
-          {admin.createdAt && (
-            <p className="text-[11px] text-madera-400 mt-1.5 break-words">
-              Creado el {shortDate(admin.createdAt)}
-              {creator ? ` por ${creator}` : ''}
+    <tr className={TR}>
+      <td className={TD}>
+        <div className="flex items-center gap-3 min-w-0">
+          <AdminPhoto admin={admin} />
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-madera-800 break-words">{admin.name || 'Sin nombre'}</span>
+              {isMe && <span className="px-2 py-0.5 rounded-md bg-madera-800 text-oro-300 text-[11px] font-bold uppercase tracking-wider">Tú</span>}
             </p>
-          )}
+            <p className="text-xs text-madera-500 truncate" title={admin.email}>
+              {admin.email}
+            </p>
+            {/* Without their columns, the states go under the name. */}
+            <span className="md:hidden flex flex-wrap gap-1.5 mt-1">
+              {docente === 'activo' && docenteChip}
+              {ingresoChip}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="pl-[3.25rem] sm:pl-0 sm:shrink-0 sm:self-center sm:text-right">
-        {/* A disabled button swallows hover in some browsers, so the explanation sits on its wrapper too. */}
-        <span title={blocked?.long} className="inline-block">
-          <button
-            type="button"
-            onClick={onRemove}
-            disabled={blocked !== null}
-            aria-label={`Quitar rol de administrador a ${admin.name || admin.email}`}
-            aria-describedby={blocked ? reasonId : undefined}
-            className={`${SMALL_BUTTON} border border-carmesi/40 text-carmesi hover:bg-carmesi-claro disabled:hover:bg-transparent`}
-          >
-            Quitar rol de administrador
-          </button>
-        </span>
-        {blocked && (
-          <p id={reasonId} className="text-[11px] text-madera-400 mt-1">
-            {blocked.short}
-          </p>
+      </td>
+      <td className={`${TD} hidden md:table-cell text-center`}>{docenteChip}</td>
+      <td className={`${TD} hidden md:table-cell text-center`}>{ingresoChip}</td>
+      <td className={`${TD} hidden lg:table-cell text-center text-xs text-madera-500`}>
+        {admin.createdAt ? (
+          <>
+            {shortDate(admin.createdAt)}
+            {creator && <span className="block truncate">por {creator}</span>}
+          </>
+        ) : (
+          '—'
         )}
-      </div>
-    </li>
+      </td>
+      <td className={TD_ACTIONS}>
+        <span className="flex justify-end">
+          <ActionMenu label={`Opciones de ${admin.name || admin.email}`} actions={actions} />
+        </span>
+      </td>
+    </tr>
   );
 }
 
@@ -240,8 +246,7 @@ function RemoveAdminDialog({ admin, onClose }: { admin: AdminAccount; onClose: (
         {admin.name && <span className="text-madera-500 break-all"> ({admin.email})</span>} dejará de ser administrador y ya no podrá entrar a este panel.
       </p>
       <p className="text-xs text-madera-500">
-        Su cuenta, su perfil y su progreso en el juego se conservan: solo pierde el rol
-        {admin.sources.includes('perfil') ? ' (su perfil queda como estudiante)' : ''}. Puedes volver a darle el rol cuando quieras.
+        Su cuenta y su progreso en el juego se conservan: solo pierde el rol. Puedes volver a darle el rol cuando quieras.
       </p>
       {error && (
         <p role="alert" className="text-sm font-semibold text-carmesi">
@@ -253,20 +258,31 @@ function RemoveAdminDialog({ admin, onClose }: { admin: AdminAccount; onClose: (
 }
 
 export default function AdministradoresModule() {
-  const { user, isAdmin, admins } = useAdminData();
+  const { user, isAdmin, admins, docentes } = useAdminData();
   const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState('');
   // The email, not a copy of the account: the list is live and removeAdmin needs its current sources and uid.
   const [removingEmail, setRemovingEmail] = useState<string | null>(null);
   const removing = removingEmail ? admins.find((each) => each.email === removingEmail) : undefined;
+  const [editingEmail, setEditingEmail] = useState<string | null>(null);
+  const editing = editingEmail ? admins.find((each) => each.email === editingEmail) : undefined;
+  const [docenteEmail, setDocenteEmail] = useState<string | null>(null);
+  const docenteOf = docenteEmail ? admins.find((each) => each.email === docenteEmail) : undefined;
   const me = emailKey(user.email ?? '');
   // The signed-in administrator is always on the list, so an empty one means it has not arrived yet.
   const loading = admins.length === 0;
   const nameOf = useMemo(() => new Map(admins.map((each) => [each.email, each.name || each.email])), [admins]);
+  // Whether each administrator also teaches (a teacher account of theirs, active or deactivated).
+  const docenteState = useMemo(() => {
+    const byEmail = new Map(docentes.map((d) => [emailKey(d.email), d.activo === false ? 'inactivo' : 'activo'] as const));
+    return (email: string): DocenteState => byEmail.get(email) ?? 'no';
+  }, [docentes]);
 
   // The signed-in account first, then the rest in the service's order (by name).
   const sorted = useMemo(() => [...admins].sort((a, b) => Number(b.email === me) - Number(a.email === me)), [admins, me]);
+  const q = search.trim().toLowerCase();
+  const visible = sorted.filter((a) => !q || a.email.includes(q) || (a.name ?? '').toLowerCase().includes(q));
   const waiting = admins.filter((each) => !each.uid).length;
-  const fromConfig = admins.filter((each) => each.sources.includes('configuracion')).length;
 
   if (!isAdmin) {
     return (
@@ -281,7 +297,7 @@ export default function AdministradoresModule() {
     <>
       <PageHeader
         title="Administradores"
-        description="Quiénes tienen acceso total al panel. Crea nuevos administradores o quítales el rol."
+        description="Quiénes tienen acceso total al panel. Un administrador también puede ser docente y tener sus propios grupos."
         actions={
           <button type="button" onClick={() => setCreating(true)} className={PRIMARY_BUTTON}>
             <span aria-hidden="true">+</span> Nuevo administrador
@@ -289,49 +305,177 @@ export default function AdministradoresModule() {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-4 sm:mb-6">
-        <StatCard label="Administradores" value={loading ? '—' : admins.length} sub="Con acceso total al panel" />
-        <StatCard label="Aún no ingresan" value={loading ? '—' : waiting} sub="Creados, sin primer ingreso" />
-        <div className="col-span-2 lg:col-span-1">
-          <StatCard label="En configuración" value={loading ? '—' : fromConfig} sub="Fijos en el archivo .env" />
+      <section className={TABLE_WRAP} aria-label="Administradores">
+        <div className={TABLE_TOOLBAR}>
+          <SearchInput value={search} onChange={setSearch} placeholder="Buscar por nombre o correo" label="Buscar administrador por nombre o correo" />
+          <p className={TABLE_COUNT}>
+            {loading ? 'Cargando…' : `${visible.length} ${visible.length === 1 ? 'administrador' : 'administradores'}${waiting ? ` · ${waiting} aún no ${waiting === 1 ? 'ingresa' : 'ingresan'}` : ''}`}
+          </p>
         </div>
-      </div>
-
-      <div className="grid gap-4 sm:gap-6 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
         {loading ? (
-          <EmptyState title="Cargando administradores…" />
+          <TableEmpty title="Cargando administradores…" />
+        ) : visible.length === 0 ? (
+          <TableEmpty title="Ningún administrador coincide con la búsqueda" />
         ) : (
-          <ul className={`${CARD} divide-y divide-papel-300 overflow-hidden min-w-0`} aria-label="Administradores">
-            {sorted.map((admin) => (
-              <AdminRow
-                key={admin.email}
-                admin={admin}
-                isMe={admin.email === me}
-                creator={admin.createdBy ? (nameOf.get(emailKey(admin.createdBy)) ?? admin.createdBy) : undefined}
-                onRemove={() => setRemovingEmail(admin.email)}
-              />
-            ))}
-          </ul>
+          <table className={TABLE}>
+            <colgroup>
+              <col />
+              <col className="hidden md:table-column w-28" />
+              <col className="hidden md:table-column w-36" />
+              <col className="hidden lg:table-column w-48" />
+              <col className="w-16" />
+            </colgroup>
+            <thead className={THEAD}>
+              <tr>
+                <th className={TH}>Administrador</th>
+                <th className={`${TH} hidden md:table-cell text-center`}>Docente</th>
+                <th className={`${TH} hidden md:table-cell text-center`}>Acceso</th>
+                <th className={`${TH} hidden lg:table-cell text-center`}>Creado</th>
+                <th className={TH}>
+                  <span className="sr-only">Opciones</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((admin) => (
+                <AdminRow
+                  key={admin.email}
+                  admin={admin}
+                  isMe={admin.email === me}
+                  creator={admin.createdBy ? (nameOf.get(emailKey(admin.createdBy)) ?? admin.createdBy) : undefined}
+                  docente={docenteState(admin.email)}
+                  onRemove={() => setRemovingEmail(admin.email)}
+                  onEdit={() => setEditingEmail(admin.email)}
+                  onDocente={() => setDocenteEmail(admin.email)}
+                />
+              ))}
+            </tbody>
+          </table>
         )}
-
-        <aside className={`${CARD} p-4 text-sm text-madera-600 space-y-3`}>
-          <h2 className="font-serif font-bold text-madera-800">De dónde viene el rol</h2>
-          <dl className="space-y-2.5">
-            {(Object.keys(SOURCE_LABEL) as AdminSource[]).map((source) => (
-              <div key={source}>
-                <dt>
-                  <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${SOURCE_TONE[source]}`}>{SOURCE_LABEL[source]}</span>
-                </dt>
-                <dd className="text-xs text-madera-500 mt-1">{SOURCE_HELP[source]}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="text-xs text-madera-400 border-t border-papel-300 pt-3">Nadie puede quitarse el rol a sí mismo, para que el panel nunca quede sin administrador por error.</p>
-        </aside>
-      </div>
+      </section>
 
       {creating && <NewAdminDialog admins={admins} onClose={() => setCreating(false)} />}
       {removing && <RemoveAdminDialog key={removing.email} admin={removing} onClose={() => setRemovingEmail(null)} />}
+      {editing && <RenameAdminDialog key={editing.email} admin={editing} onClose={() => setEditingEmail(null)} />}
+      {docenteOf && <DocenteRolDialog key={docenteOf.email} admin={docenteOf} state={docenteState(docenteOf.email)} onClose={() => setDocenteEmail(null)} />}
     </>
+  );
+}
+
+// Renames an administrator created from this module. When they sign in with their Univalle account, the name is
+// replaced by the real one of that account anyway.
+function RenameAdminDialog({ admin, onClose }: { admin: AdminAccount; onClose: () => void }) {
+  const [name, setName] = useState(admin.name ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    if (saving) return;
+    if (!name.trim()) return setError('Escribe el nombre.');
+    setSaving(true);
+    setError('');
+    try {
+      await renameAdmin(admin.email, name);
+      onClose();
+    } catch (cause) {
+      console.error('Could not rename the administrator:', cause);
+      setError('No se pudo guardar. Intenta de nuevo.');
+      setSaving(false);
+    }
+  };
+  return (
+    <DialogShell
+      title="Editar administrador"
+      onClose={saving ? () => undefined : onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={saving} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button type="submit" form="editar-administrador" disabled={saving} className={PRIMARY_BUTTON}>
+            {saving ? 'Guardando…' : 'Guardar'}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="editar-administrador"
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <label className="block">
+          <span className="block text-xs font-bold uppercase tracking-wide text-madera-500 mb-1">Nombre</span>
+          <input value={name} autoFocus autoComplete="off" maxLength={120} onChange={(event) => setName(event.target.value)} className={`${FIELD} w-full`} />
+        </label>
+        <p className="text-xs text-madera-500">
+          Correo: <strong className="text-madera-700 break-all">{admin.email}</strong>. Cuando ingresa con su cuenta de Univalle, el nombre se actualiza con el de su cuenta.
+        </p>
+      </form>
+      {error && (
+        <p role="alert" className="text-sm font-semibold text-carmesi">
+          {error}
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+// Makes an administrator a teacher too (so they can have their own groups and see them in «Mis materias»), or stops
+// them being one. Their administrator role does not change either way.
+function DocenteRolDialog({ admin, state, onClose }: { admin: AdminAccount; state: DocenteState; onClose: () => void }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const marcar = state !== 'activo';
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (!marcar) await removeDocente(admin.email);
+      else if (state === 'inactivo') await setDocenteActivo(admin.email, true);
+      else await addDocente(admin.email, admin.name ?? '');
+      onClose();
+    } catch (cause) {
+      console.error('Could not change the teacher role:', cause);
+      setError('No se pudo guardar. Intenta de nuevo.');
+      setSaving(false);
+    }
+  };
+  return (
+    <DialogShell
+      title={marcar ? 'Marcar como docente' : 'Quitar como docente'}
+      onClose={saving ? () => undefined : onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={saving} className={SECONDARY_BUTTON}>
+            Cancelar
+          </button>
+          <button type="button" onClick={() => void save()} disabled={saving} className={marcar ? PRIMARY_BUTTON : DANGER_BUTTON}>
+            {saving ? 'Guardando…' : marcar ? 'Marcar como docente' : 'Quitar como docente'}
+          </button>
+        </>
+      }
+    >
+      {marcar ? (
+        <p>
+          <strong>{admin.name || admin.email}</strong> aparecerá también en «Docentes» y se le podrán asignar grupos de materias, que verá en «Mis materias» y «Mis
+          estudiantes».
+        </p>
+      ) : (
+        <>
+          <p>
+            <strong>{admin.name || admin.email}</strong> deja de aparecer en «Docentes». Sigue siendo administrador.
+          </p>
+          <p className="text-xs text-madera-500">Los grupos que tenga asignados conservan su correo; puedes reasignarlos desde «Materias y grupos».</p>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="text-sm font-semibold text-carmesi">
+          {error}
+        </p>
+      )}
+    </DialogShell>
   );
 }
