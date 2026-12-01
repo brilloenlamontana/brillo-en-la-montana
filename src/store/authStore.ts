@@ -2,6 +2,9 @@ import { create } from 'zustand';
 
 export type AvatarGender = 'male' | 'female';
 
+// admin: runs the dashboard (resets progress, creates teachers, may play). docente: only reads the students' records.
+export type UserRole = 'admin' | 'docente' | 'student';
+
 // UID reserved for local dev/agent test sessions (?dev=...); services never read or write it in Firestore.
 export const DEV_USER_UID = 'dev-local-tester';
 export const isDevUser = (uid: string | undefined): boolean => import.meta.env.DEV && uid === DEV_USER_UID;
@@ -29,7 +32,9 @@ export interface UserData {
   gender?: AvatarGender;
   // Characters (glbName) lost to a third "bajo": they can never be chosen again.
   lostCharacters?: string[];
-  role?: 'admin' | 'student';
+  role?: UserRole;
+  // Academic period the registration belongs to (see periodoService).
+  periodo?: string;
 }
 
 interface AuthState {

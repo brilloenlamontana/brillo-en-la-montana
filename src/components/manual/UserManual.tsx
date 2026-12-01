@@ -443,7 +443,7 @@ const SECTIONS: Section[] = [
             <strong>Exportar CSV:</strong> descarga los registros que estén en pantalla (todos o los filtrados) en un archivo que abre en Excel.
           </li>
           <li>
-            <strong>Ver Mundo 3D:</strong> permite al administrador jugar como un estudiante.
+            <strong>Jugar:</strong> permite al administrador jugar como un estudiante.
           </li>
         </ul>
         <Figura src="ficha" alt="Ficha de un estudiante en el panel" caption="Ficha de un estudiante." />

@@ -5,6 +5,7 @@ import { findFacultadByCodigo, findProgramaByCodigo, findSedeByCodigo } from '@/
 import { isDevUser, useAuthStore, type AvatarGender, type UserData } from '@/store/authStore';
 import { useProgressStore, type GameProgress } from '@/store/progressStore';
 import { auth, db, googleProvider } from './firebase';
+import { currentPeriodo } from './periodoService';
 
 // Player profiles in Firestore (users/{uid}). Only this module reads or writes them.
 const userRef = (uid: string) => doc(db, 'users', uid);
@@ -40,6 +41,7 @@ function toUserData(firebaseUser: User, data: DocumentData | undefined): UserDat
     gender: data.gender ?? CHARACTERS.find((character) => character.glbName === data.avatarName)?.gender,
     lostCharacters: Array.isArray(data.lostCharacters) ? data.lostCharacters.filter((name) => typeof name === 'string') : [],
     role: data.role === 'admin' || data.isAdmin ? 'admin' : 'student',
+    periodo: typeof data.periodo === 'string' ? data.periodo : undefined,
   };
 }
 
@@ -75,10 +77,15 @@ export type RegistrationData = Pick<
   'nombresApellidos' | 'email' | 'codigoEstudiantil' | 'sedeCodigo' | 'sedeNombre' | 'facultadCodigo' | 'facultadNombre' | 'programaCodigo' | 'programaNombre' | 'acceptedLaw1581Date'
 >;
 
-// Student registration with the Ley 1581 data consent. Returns the saved fields.
+// Student registration with the Ley 1581 data consent, stamped with the current academic period (a profile registered
+// before keeps its period). The email is stored lowercase: teachers' assignments point at students by it.
+// Returns the saved fields.
 export async function saveRegistration(uid: string, data: RegistrationData): Promise<Partial<UserData>> {
+  const periodo = useAuthStore.getState().user?.periodo ?? (await currentPeriodo());
   const saved = {
     ...data,
+    email: (data.email ?? '').trim().toLowerCase(),
+    periodo,
     acceptedLaw1581: true,
     acceptedLaw1581Date: data.acceptedLaw1581Date ?? new Date().toISOString(),
     isRegistrationComplete: true,

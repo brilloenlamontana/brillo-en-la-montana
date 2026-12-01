@@ -1,15 +1,31 @@
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, setDoc, where, type QueryDocumentSnapshot } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type QueryDocumentSnapshot,
+} from 'firebase/firestore';
 import { getMissionSummary } from '@/game/challenges/desafio1/mission';
 import { getBonosSummary } from '@/game/challenges/bonos';
 import { getDesafio2Summary } from '@/game/challenges/desafio2/mission';
 import { getDesafio3Summary } from '@/game/challenges/desafio3/mission';
 import { countDerrotas, getCierreSummary } from '@/game/challenges/relatoCierre/mission';
 import { isDevUser, useAuthStore, type UserData } from '@/store/authStore';
-import { normalizeProgress, STARS, useProgressStore, type GameProgress } from '@/store/progressStore';
+import { newGameProgress, normalizeProgress, STARS, useProgressStore, type GameProgress } from '@/store/progressStore';
 import { db } from './firebase';
+import { PERIODO_BASE } from './periodoService';
 
 // Admin dashboard data. NOTE: these checks only shape the interface; any signed-in browser can call Firestore, so the
-// security rules must allow reading every user and writing roles only to admins.
+// security rules must allow writing roles, other players' progress and the docentes collection only to admins, and
+// reading every user to admins and docentes (see README, «Reglas de Firestore»).
 
 export interface AdminUserRecord {
   uid: string;
@@ -32,10 +48,13 @@ export interface AdminUserRecord {
   // Characters lost to a third bajo (they cannot be chosen again).
   lostCharacters?: string[];
   gender?: string;
+  // As stored on the profile; teachers are told apart by the docentes collection (the dashboard's roleOf).
   role: 'admin' | 'student';
   progress: GameProgress;
   // Last time the player progressed in the game (written by saveProgress).
   progressUpdatedAt?: string;
+  // Academic period of the registration (missing = PERIODO_BASE, see periodoService).
+  periodo?: string;
 }
 
 // Accounts listed in VITE_ADMIN_EMAILS (comma separated) are admins from their first sign-in.
@@ -53,6 +72,37 @@ const userRef = (uid: string) => doc(db, 'users', uid);
 const grantAdminRole = (uid: string, extra: Partial<UserData> = {}) =>
   setDoc(userRef(uid), { ...extra, role: 'admin', isAdmin: true }, { merge: true });
 
+// Who may open the dashboard: administrators run it; teachers (docentes) only read the students' records.
+export type StaffRole = 'admin' | 'docente';
+
+// Teachers are kept by email in the docentes collection (docentes/{email}), so an administrator can create one before
+// that person ever signs in.
+export interface DocenteRecord {
+  email: string;
+  name?: string;
+  createdAt?: string;
+  createdBy?: string;
+}
+
+export const emailKey = (email: string) => email.trim().toLowerCase();
+const docenteRef = (email: string) => doc(db, 'docentes', emailKey(email));
+
+async function isDocenteAccount(user: UserData): Promise<boolean> {
+  if (isDevUser(user.uid)) return user.role === 'docente';
+  if (!user.email) return false;
+  try {
+    return (await getDoc(docenteRef(user.email))).exists();
+  } catch {
+    return false;
+  }
+}
+
+// The dashboard role of this account, or null when it may not open it.
+export async function staffRole(user: UserData): Promise<StaffRole | null> {
+  if (await isAdminAccount(user)) return 'admin';
+  return (await isDocenteAccount(user)) ? 'docente' : null;
+}
+
 // Role as stored now (not the one cached in the session): it may have been granted a moment ago.
 // In development, only accounts listed in VITE_ADMIN_EMAILS count as admins so an admin in Firestore can test as a student.
 export async function isAdminAccount(user: UserData): Promise<boolean> {
@@ -60,7 +110,7 @@ export async function isAdminAccount(user: UserData): Promise<boolean> {
   if (isConfiguredAdmin(user.email)) return true;
   if (import.meta.env.DEV) return false;
   const data = (await getDoc(userRef(user.uid))).data();
-  return data?.role === 'admin' || data?.isAdmin === true;
+  return data?.role === 'admin' || data?.isAdmin === true || (await isPanelAdmin(user.email));
 }
 
 // Whether any admin exists yet (otherwise the first institutional account may claim the role).
@@ -68,11 +118,12 @@ export async function hasAnyAdmin(): Promise<boolean> {
   if (isDevUser(useAuthStore.getState().user?.uid)) return true;
   const users = collection(db, 'users');
   try {
-    const [byRole, byFlag] = await Promise.all([
+    const [byRole, byFlag, created] = await Promise.all([
       getDocs(query(users, where('role', '==', 'admin'), limit(1))),
       getDocs(query(users, where('isAdmin', '==', true), limit(1))),
+      getDocs(query(collection(db, 'administradores'), limit(1))).catch(() => null),
     ]);
-    return !byRole.empty || !byFlag.empty;
+    return !byRole.empty || !byFlag.empty || Boolean(created && !created.empty);
   } catch {
     return false;
   }
@@ -90,15 +141,37 @@ export function withAdminRole(user: UserData): UserData {
   return { ...user, role: 'admin' };
 }
 
+// The admin role first (the .env, the profile, or created from the dashboard) and then, for everybody else, whether an
+// administrator made this account a teacher.
+export async function withStaffRole(user: UserData): Promise<UserData> {
+  const withAdmin = withAdminRole(user);
+  if (withAdmin.role === 'admin') return withAdmin;
+  if (!isDevUser(user.uid) && !import.meta.env.DEV && (await isPanelAdmin(user.email))) return { ...withAdmin, role: 'admin' };
+  return (await isDocenteAccount(withAdmin)) ? { ...withAdmin, role: 'docente' } : withAdmin;
+}
+
 export const claimFirstAdmin = (user: UserData) =>
   isDevUser(user.uid) ? Promise.resolve() : grantAdminRole(user.uid, { email: user.email, name: user.name });
+
+// Sandbox (?dev=...): what the dashboard changes lives in memory only.
+const DEV_STUDENT = 'dev-student-danna';
+const devProgress = new Map<string, GameProgress>();
+const devLostCharacters = new Map<string, string[]>();
+// The sandbox teacher (the ?dev=docente identity), who follows the test student in 2026-2 (periodoService).
+const devDocentes = new Map<string, DocenteRecord>([
+  ['fabian.cordoba@correounivalle.edu.co', { email: 'fabian.cordoba@correounivalle.edu.co', name: 'Fabian Stiven Valencia Cordoba' }],
+]);
+// Administrators created from the dashboard in the sandbox.
+const devAdmins = new Map<string, Partial<AdminAccount>>();
+const devListeners = new Set<() => void>();
+const devChanged = () => devListeners.forEach((listener) => listener());
 
 const devAdminRecords = (): AdminUserRecord[] => {
   const user = useAuthStore.getState().user;
   if (!user) return [];
-  const studentProgress = useProgressStore.getState().progress;
+  const studentProgress = devProgress.get(DEV_STUDENT) ?? useProgressStore.getState().progress;
   const student: AdminUserRecord = {
-    uid: 'dev-student-danna',
+    uid: DEV_STUDENT,
     name: 'Danna Guerrero Vargas',
     nombresApellidos: 'Danna Guerrero Vargas',
     email: 'danna.guerrero@correounivalle.edu.co',
@@ -116,6 +189,7 @@ const devAdminRecords = (): AdminUserRecord[] => {
     nickname: 'Danna',
     avatarName: 'Elfa',
     gender: 'female',
+    lostCharacters: devLostCharacters.get(DEV_STUDENT),
     role: 'student',
     progress: studentProgress,
     progressUpdatedAt: '2026-11-11T18:30:00.000Z',
@@ -147,8 +221,14 @@ const byName = (a: AdminUserRecord, b: AdminUserRecord) =>
 // Follows the users collection live: the dashboard updates whenever a player advances. Returns the unsubscribe.
 export const subscribeToUsers = (onChange: (users: AdminUserRecord[]) => void, onError: (error: Error) => void): (() => void) => {
   if (isDevUser(useAuthStore.getState().user?.uid)) {
-    onChange(devAdminRecords());
-    return useProgressStore.subscribe(() => onChange(devAdminRecords()));
+    const send = () => onChange(devAdminRecords());
+    send();
+    devListeners.add(send);
+    const stop = useProgressStore.subscribe(send);
+    return () => {
+      devListeners.delete(send);
+      stop();
+    };
   }
   return onSnapshot(
     collection(db, 'users'),
@@ -160,16 +240,312 @@ export const subscribeToUsers = (onChange: (users: AdminUserRecord[]) => void, o
   );
 };
 
+// Follows only the profiles with these emails (a teacher's students): Firestore takes up to 30 values per «in» query,
+// so the list goes in groups. Emails nobody registered with yet simply match nothing. Returns the unsubscribe.
+export const subscribeToUsersByEmail = (
+  emails: string[],
+  onChange: (users: AdminUserRecord[]) => void,
+  onError: (error: Error) => void,
+): (() => void) => {
+  const wanted = [...new Set(emails.map(emailKey))];
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const send = () => onChange(devAdminRecords().filter((u) => wanted.includes(emailKey(u.email))));
+    send();
+    devListeners.add(send);
+    const stop = useProgressStore.subscribe(send);
+    return () => {
+      devListeners.delete(send);
+      stop();
+    };
+  }
+  if (wanted.length === 0) {
+    onChange([]);
+    return () => undefined;
+  }
+  const groups: AdminUserRecord[][] = [];
+  let answered = 0;
+  const stops: (() => void)[] = [];
+  for (let start = 0, index = 0; start < wanted.length; start += 30, index++) {
+    const group = wanted.slice(start, start + 30);
+    let first = true;
+    stops.push(
+      onSnapshot(
+        query(collection(db, 'users'), where('email', 'in', group)),
+        (snapshot) => {
+          groups[index] = snapshot.docs.map(toRecord);
+          if (first) {
+            first = false;
+            answered++;
+          }
+          if (answered === Math.ceil(wanted.length / 30)) onChange(groups.flat().sort(byName));
+        },
+        (error) => {
+          console.error('Could not follow the assigned students:', error);
+          onError(error);
+        },
+      ),
+    );
+  }
+  return () => stops.forEach((stop) => stop());
+};
+
 export async function fetchAllUsers(): Promise<AdminUserRecord[]> {
   if (isDevUser(useAuthStore.getState().user?.uid)) return devAdminRecords();
   const snapshot = await getDocs(collection(db, 'users'));
   return snapshot.docs.map(toRecord).sort(byName);
 }
 
+// --- Administrators ---
+
+// Where an account's administrator role comes from: created from the dashboard (administradores/{email}), written on
+// its profile (role: 'admin', e.g. the first administrator or an older one) or listed in VITE_ADMIN_EMAILS (.env, cannot
+// be removed from the dashboard).
+export type AdminSource = 'panel' | 'perfil' | 'configuracion';
+
+export interface AdminAccount {
+  email: string;
+  name?: string;
+  // The profile, when the person already signed in.
+  uid?: string;
+  photoURL?: string;
+  sources: AdminSource[];
+  createdAt?: string;
+  createdBy?: string;
+}
+
+const adminRef = (email: string) => doc(db, 'administradores', emailKey(email));
+
+// Whether an administrator created this account from the dashboard.
+async function isPanelAdmin(email: string | undefined): Promise<boolean> {
+  if (!email) return false;
+  try {
+    return (await getDoc(adminRef(email))).exists();
+  } catch {
+    return false;
+  }
+}
+
+// Every administrator: those created from the dashboard, those with the role on their profile and those of the .env,
+// merged by email. Returns the unsubscribe.
+export const subscribeToAdmins = (onChange: (admins: AdminAccount[]) => void, onError: (error: Error) => void): (() => void) => {
+  const merge = (created: Partial<AdminAccount>[], profiles: AdminUserRecord[]) => {
+    const byEmail = new Map<string, AdminAccount>();
+    const add = (email: string, source: AdminSource, extra: Partial<AdminAccount> = {}) => {
+      const key = emailKey(email);
+      if (!key) return;
+      const current = byEmail.get(key) ?? { email: key, sources: [] };
+      byEmail.set(key, {
+        ...current,
+        ...Object.fromEntries(Object.entries(extra).filter(([, value]) => value !== undefined && value !== '')),
+        email: key,
+        sources: current.sources.includes(source) ? current.sources : [...current.sources, source],
+      });
+    };
+    for (const each of configuredAdminEmails()) add(each, 'configuracion');
+    for (const each of created) add(each.email ?? '', 'panel', { name: each.name, createdAt: each.createdAt, createdBy: each.createdBy });
+    for (const profile of profiles) {
+      const extra = { uid: profile.uid, name: profile.nombresApellidos || profile.name, photoURL: profile.photoURL };
+      if (profile.role === 'admin') add(profile.email, 'perfil', extra);
+      else {
+        // A profile without the role only completes an entry that exists for another reason (its name and picture).
+        const current = byEmail.get(emailKey(profile.email));
+        if (current) byEmail.set(current.email, { ...current, ...Object.fromEntries(Object.entries(extra).filter(([, value]) => value)) });
+      }
+    }
+    return [...byEmail.values()].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'es'));
+  };
+
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const send = () => onChange(merge([...devAdmins.values()], devAdminRecords()));
+    send();
+    devListeners.add(send);
+    return () => {
+      devListeners.delete(send);
+    };
+  }
+
+  let created: Partial<AdminAccount>[] = [];
+  let profiles: AdminUserRecord[] = [];
+  let createdEmails = new Set<string>();
+  const send = () => onChange(merge(created, profiles.filter((p) => p.role === 'admin' || createdEmails.has(emailKey(p.email)))));
+  const stopCreated = onSnapshot(
+    collection(db, 'administradores'),
+    (snapshot) => {
+      created = snapshot.docs.map((each) => ({ ...(each.data() as Partial<AdminAccount>), email: each.id }));
+      createdEmails = new Set(created.map((each) => emailKey(each.email ?? '')));
+      send();
+    },
+    (error) => {
+      console.error('Could not follow the administradores collection:', error);
+      onError(error);
+    },
+  );
+  const stopProfiles = onSnapshot(
+    collection(db, 'users'),
+    (snapshot) => {
+      profiles = snapshot.docs.map(toRecord);
+      send();
+    },
+    (error) => {
+      console.error('Could not follow the administrators profiles:', error);
+      onError(error);
+    },
+  );
+  return () => {
+    stopCreated();
+    stopProfiles();
+  };
+};
+
+// Makes an account an administrator by its email (it may not have signed in yet). Only administradores/{email} is
+// written: the person's profile is not touched.
+export async function addAdmin(email: string, name: string): Promise<void> {
+  const by = useAuthStore.getState().user;
+  const record = {
+    email: emailKey(email),
+    ...(name.trim() ? { name: name.trim() } : {}),
+    createdAt: new Date().toISOString(),
+    ...(by?.email ? { createdBy: by.email } : {}),
+  };
+  if (isDevUser(by?.uid)) {
+    devAdmins.set(record.email, record);
+    devChanged();
+    return;
+  }
+  await setDoc(adminRef(email), record, { merge: true });
+}
+
+// Takes the administrator role away: its administradores/{email} document goes and, when the profile carries the role,
+// it is written back as a student (merged: nothing else of the profile changes). The .env administrators and the
+// signed-in account itself cannot be removed (the dashboard does not offer it).
+export async function removeAdmin(admin: AdminAccount): Promise<void> {
+  const me = useAuthStore.getState().user;
+  if (admin.sources.includes('configuracion')) throw new Error('Administrators of VITE_ADMIN_EMAILS are removed from the .env file.');
+  if (me && emailKey(me.email) === admin.email) throw new Error('An administrator cannot remove themself.');
+  if (isDevUser(me?.uid)) {
+    devAdmins.delete(admin.email);
+    devChanged();
+    return;
+  }
+  if (admin.sources.includes('panel')) await deleteDoc(adminRef(admin.email));
+  if (admin.uid && admin.sources.includes('perfil')) await setDoc(userRef(admin.uid), { role: 'student', isAdmin: false }, { merge: true });
+}
+
+// --- Teachers (docentes) ---
+
+// Follows the teachers created by administrators. Returns the unsubscribe.
+export const subscribeToDocentes = (onChange: (docentes: DocenteRecord[]) => void, onError: (error: Error) => void): (() => void) => {
+  const sorted = (list: DocenteRecord[]) => [...list].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'es'));
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    const send = () => onChange(sorted([...devDocentes.values()]));
+    send();
+    devListeners.add(send);
+    return () => {
+      devListeners.delete(send);
+    };
+  }
+  return onSnapshot(
+    collection(db, 'docentes'),
+    (snapshot) => onChange(sorted(snapshot.docs.map((each) => ({ ...(each.data() as Partial<DocenteRecord>), email: each.id })))),
+    (error) => {
+      console.error('Could not follow the docentes collection:', error);
+      onError(error);
+    },
+  );
+};
+
+export const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+// Creates (or renames) a teacher. Only docentes/{email} is written: the person's profile is not touched.
+export async function addDocente(email: string, name: string): Promise<void> {
+  const by = useAuthStore.getState().user;
+  const record: DocenteRecord = {
+    email: emailKey(email),
+    ...(name.trim() ? { name: name.trim() } : {}),
+    createdAt: new Date().toISOString(),
+    ...(by?.email ? { createdBy: by.email } : {}),
+  };
+  if (isDevUser(by?.uid)) {
+    devDocentes.set(record.email, record);
+    devChanged();
+    return;
+  }
+  await setDoc(docenteRef(email), record, { merge: true });
+}
+
+// Takes the teacher role away: only docentes/{email} goes; the person's profile and progress stay.
+export async function removeDocente(email: string): Promise<void> {
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    devDocentes.delete(emailKey(email));
+    devChanged();
+    return;
+  }
+  await deleteDoc(docenteRef(email));
+}
+
+// --- Resetting progress ---
+
+export interface ResetOptions {
+  // Also give back the characters lost to a third bajo, so they can be chosen again.
+  restoreCharacters?: boolean;
+  // Keep the introduction video and the tutorial of the controls as seen (true for students).
+  seenIntro?: boolean;
+}
+
+// Firestore rejects undefined values: the dates of what is not done yet are left out.
+const withoutUndefined = (progress: GameProgress) => Object.fromEntries(Object.entries(progress).filter(([, value]) => value !== undefined));
+
+// What a reset writes on a profile. The whole progress map is replaced (update, not merge), so nothing of the old game
+// is kept; the registration, the consent and the chosen character are untouched. progressResetAt tells that player's
+// open game to start over (watchProgressReset in progressService).
+function resetFields(options: ResetOptions) {
+  const now = new Date().toISOString();
+  return {
+    progress: withoutUndefined(newGameProgress(options.seenIntro ?? true)),
+    progressUpdatedAt: now,
+    progressResetAt: now,
+    ...(options.restoreCharacters ? { lostCharacters: [] } : {}),
+  };
+}
+
+// Sends these players back to the start of the game: missions, bonuses, stars, defeats and items. Writes in batches.
+export async function resetPlayersProgress(uids: string[], options: ResetOptions = {}): Promise<void> {
+  if (uids.length === 0) return;
+  if (isDevUser(useAuthStore.getState().user?.uid)) {
+    for (const uid of uids) {
+      devProgress.set(uid, newGameProgress(options.seenIntro ?? true));
+      if (options.restoreCharacters) devLostCharacters.set(uid, []);
+    }
+    devChanged();
+    return;
+  }
+  for (let start = 0; start < uids.length; start += 400) {
+    const batch = writeBatch(db);
+    for (const uid of uids.slice(start, start + 400)) batch.update(userRef(uid), resetFields(options));
+    await batch.commit();
+  }
+}
+
+// The administrator's own game from the very beginning (introduction video and tutorial included), loaded at once.
+export async function resetOwnProgress(): Promise<void> {
+  const user = useAuthStore.getState().user;
+  if (!user) return;
+  if (!isDevUser(user.uid)) {
+    const fields = resetFields({ seenIntro: false });
+    try {
+      await updateDoc(userRef(user.uid), fields);
+    } catch {
+      // The profile may not exist yet: create it (merged, nothing else is touched).
+      await setDoc(userRef(user.uid), fields, { merge: true });
+    }
+  }
+  useProgressStore.getState().loadProgress(newGameProgress(false));
+}
+
 /**
  * Exports the list of users and their game progress into a downloadable UTF-8 CSV.
  */
-export const exportUsersToCSV = (users: AdminUserRecord[]): void => {
+export const exportUsersToCSV = (users: AdminUserRecord[], docenteEmails?: Set<string>): void => {
   if (!users || users.length === 0) {
     alert('No hay registros de usuarios para exportar.');
     return;
@@ -226,6 +602,7 @@ export const exportUsersToCSV = (users: AdminUserRecord[]): void => {
     'Autorización de Datos',
     'Fecha de Autorización',
     'Tipo de Usuario',
+    'Periodo de Registro',
   ];
 
   const escapeCSV = (val: unknown): string => {
@@ -299,7 +676,8 @@ export const exportUsersToCSV = (users: AdminUserRecord[]): void => {
     ...missionColumns(u),
     escapeCSV(u.acceptedLaw1581 ? 'Autorizado' : 'Pendiente'),
     escapeCSV(u.acceptedLaw1581Date ? new Date(u.acceptedLaw1581Date).toLocaleString('es-CO') : 'Sin fecha'),
-    escapeCSV(u.role === 'admin' ? 'Administrador' : 'Estudiante'),
+    escapeCSV(u.role === 'admin' ? 'Administrador' : docenteEmails?.has(emailKey(u.email)) ? 'Docente' : 'Estudiante'),
+    escapeCSV(u.periodo || PERIODO_BASE),
   ]);
 
   const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
