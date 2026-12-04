@@ -2,8 +2,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { addAdmin, addDocente, emailKey, isValidEmail, removeDocente, renameDocente, setDocenteActivo, type DocenteRecord } from '@/services/adminService';
 import { useAdminData } from '../adminDataContext';
-import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
-import { ActionMenu, DialogShell, PageHeader, SearchInput, TableEmpty } from '../ui';
+import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TD_START, TH, TH_START, THEAD, TR } from '../format';
+import { ActionMenu, DialogShell, EmailField, PageHeader, SearchInput, TableEmpty } from '../ui';
 
 // Teachers: who they are, what they teach in the period on screen and whether they have signed in yet. Only an
 // administrator reaches this page (AdminPage gates the route).
@@ -95,10 +95,10 @@ export default function DocentesModule() {
             </colgroup>
             <thead className={THEAD}>
               <tr>
-                <th className={TH}>Docente</th>
-                <th className={`${TH} hidden sm:table-cell text-center`}>Grupos</th>
-                <th className={`${TH} hidden sm:table-cell text-center`}>Estudiantes</th>
-                <th className={`${TH} hidden md:table-cell text-center`}>Acceso</th>
+                <th className={TH_START}>Docente</th>
+                <th className={`${TH} hidden sm:table-cell`}>Grupos</th>
+                <th className={`${TH} hidden sm:table-cell`}>Estudiantes</th>
+                <th className={`${TH} hidden md:table-cell`}>Acceso</th>
                 <th className={TH}>
                   <span className="sr-only">Acciones</span>
                 </th>
@@ -107,16 +107,16 @@ export default function DocentesModule() {
             <tbody>
               {visible.map((r) => (
                 <tr key={r.key} className={TR}>
-                  <td className={TD}>
+                  <td className={TD_START}>
                     <DocenteName row={r} />
                     {/* Without the «Acceso» column the state goes under the name. */}
                     <span className="md:hidden inline-block mt-1">
                       <SignedInChip ingreso={r.ingreso} inactivo={r.inactivo} />
                     </span>
                   </td>
-                  <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{r.grupos}</td>
-                  <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{r.estudiantes}</td>
-                  <td className={`${TD} hidden md:table-cell text-center`}>
+                  <td className={`${TD} hidden sm:table-cell font-semibold text-madera-800`}>{r.grupos}</td>
+                  <td className={`${TD} hidden sm:table-cell font-semibold text-madera-800`}>{r.estudiantes}</td>
+                  <td className={`${TD} hidden md:table-cell`}>
                     <SignedInChip ingreso={r.ingreso} inactivo={r.inactivo} />
                   </td>
                   <td className={TD_ACTIONS}>
@@ -144,9 +144,9 @@ export default function DocentesModule() {
 function DocenteName({ row }: { row: DocenteRow }) {
   return (
     <div className="min-w-0">
-      <p className="font-semibold text-madera-800 truncate flex items-center gap-2">
+      <p className="font-semibold text-madera-800 flex items-center gap-2 min-w-0">
         <span className="truncate">{row.name || 'Sin nombre'}</span>
-        {row.admin && <span className="shrink-0 px-2 py-0.5 rounded-md bg-madera-800 text-oro-300 text-[10px] font-bold uppercase tracking-wider">Admin</span>}
+        {row.admin && <span className="shrink-0 inline-flex items-center h-5 px-2 rounded-md bg-madera-800 text-oro-300 text-[10px] leading-none font-bold uppercase tracking-wider">Admin</span>}
       </p>
       <p className="text-xs text-madera-500 break-all">{row.key}</p>
     </div>
@@ -175,6 +175,9 @@ function MateriasLink({ row }: { row: DocenteRow }) {
 }
 
 function NuevoDocenteDialog({ onClose }: { onClose: () => void }) {
+  const { users, docentes } = useAdminData();
+  // Who is already a teacher is not suggested again.
+  const yaDocentes = useMemo(() => new Set(docentes.map((d) => emailKey(d.email))), [docentes]);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -218,20 +221,21 @@ function NuevoDocenteDialog({ onClose }: { onClose: () => void }) {
         niveles, no exporta datos ni crea cuentas.
       </p>
       <form id="nuevo-docente" onSubmit={submit} className="grid gap-3" noValidate>
-        <label className="grid gap-1.5">
+        <div className="grid gap-1.5">
           <span className="text-xs font-bold text-madera-600">Correo institucional</span>
-          <input
-            type="email"
+          <EmailField
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="nombre.apellido@correounivalle.edu.co"
-            className={`${FIELD} w-full`}
-            autoComplete="off"
+            onChange={setEmail}
+            onPick={(person) => !name.trim() && setName(person.nombresApellidos || person.name || '')}
+            people={users}
+            exclude={yaDocentes}
+            placeholder="Escribe un correo, un nombre o un código"
+            label="Correo institucional del docente"
             autoFocus
-            required
+            className={`${FIELD} w-full`}
           />
           <span className="text-xs text-madera-400">{UNIVALLE_HINT}</span>
-        </label>
+        </div>
         <label className="grid gap-1.5">
           <span className="text-xs font-bold text-madera-600">
             Nombre <span className="font-normal text-madera-400">(opcional)</span>

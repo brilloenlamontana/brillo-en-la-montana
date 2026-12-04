@@ -4,7 +4,7 @@ import type { MissionStep } from '@/game/challenges/types';
 import type { AdminUserRecord } from '@/services/adminService';
 import type { Grupo } from '@/services/periodoService';
 import type { UserRole } from '@/store/authStore';
-import { CARD, SECTION_TITLE, type BonusPart, type MissionGlance } from './format';
+import { CARD, matchPeople, SECTION_TITLE, type BonusPart, type MissionGlance } from './format';
 
 // Shared pieces of the admin dashboard: its colours and classes, the student's progress at a glance (bars, chips,
 // missions), dialogs and menus. Every module (modules/*.tsx) builds on these, so the whole dashboard looks the same.
@@ -94,7 +94,7 @@ export function Fact({ label, wide = false, children }: { label: string; wide?: 
 export function UserBonuses({ record, row = false }: { record: AdminUserRecord; row?: boolean }) {
   const { bono1, bono2 } = getBonosSummary(record.progress);
   return (
-    <div className={row ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-1.5 min-w-0'}>
+    <div className={row ? 'flex flex-wrap gap-2' : 'flex flex-col items-center gap-1.5 min-w-0'}>
       <BonusChip label={row ? 'Bono 1 · Estatua' : 'Estatua'} title="Bono 1 · Estatua (anillo de oro)" part={bono1} />
       <BonusChip label={row ? 'Bono 2 · Hada' : 'Hada'} title="Bono 2 · Hada (amuleto)" part={bono2} />
     </div>
@@ -103,13 +103,24 @@ export function UserBonuses({ record, row = false }: { record: AdminUserRecord; 
 
 
 
-// One bonus in the list: obtained, under way (steps done) or not started.
+// One bonus in the list: obtained (a check), under way (steps done) or not started (an empty circle). The name is
+// always written whole; the state is the icon, so the chip fits a narrow column.
 export function BonusChip({ label, title, part }: { label: string; title?: string; part: BonusPart }) {
+  const state = part.completed ? 'Obtenido' : part.done > 0 ? `En curso: ${part.done} de ${part.total} pasos` : 'Sin empezar';
   const tone = part.completed ? 'bg-musgo-50 text-musgo-700 border-musgo-200' : part.done > 0 ? 'bg-oro-300/40 text-madera-700 border-oro-400' : 'bg-papel-200 text-madera-500 border-papel-300';
   return (
-    <span title={title} className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${tone}`}>
-      <span className="truncate">{label}</span>
-      <span className="whitespace-nowrap">{part.completed ? 'Obtenido' : `${part.done}/${part.total}`}</span>
+    <span title={`${title ?? label}: ${state}`} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold whitespace-nowrap ${tone}`}>
+      {part.completed ? (
+        <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </svg>
+      ) : part.done > 0 ? (
+        <span className="tabular-nums">{part.done}/{part.total}</span>
+      ) : (
+        <span className="w-3 h-3 rounded-full border-2 border-current opacity-60 flex-shrink-0" aria-hidden="true" />
+      )}
+      <span>{label}</span>
+      <span className="sr-only">: {state}</span>
     </span>
   );
 }
@@ -279,9 +290,9 @@ export function ActionMenu({ label, actions }: { label: string; actions: MenuAct
 }
 
 // The course groups of a student in the period, as small chips (750047C-01).
-export function GruposChips({ grupos }: { grupos: Grupo[] }) {
+export function GruposChips({ grupos, center = false }: { grupos: Grupo[]; center?: boolean }) {
   return (
-    <span className="flex flex-wrap gap-1">
+    <span className={`flex flex-wrap gap-1 ${center ? 'justify-center' : ''}`}>
       {grupos.map((g) => (
         <span key={g.id} className="px-2 py-0.5 rounded-md bg-papel-200 border border-papel-300 font-mono text-[11px] font-semibold text-madera-700 whitespace-nowrap">
           {g.codigo}-{g.grupo}
@@ -363,5 +374,141 @@ export function TableEmpty({ title, children }: { title: string; children?: Reac
       <p className="font-serif font-bold text-base text-madera-700">{title}</p>
       {children && <div className="text-sm text-madera-400 mt-1">{children}</div>}
     </div>
+  );
+}
+
+// A person in one line: picture, name and, below, their email and student code.
+export function PersonLine({ record, compact = false }: { record: AdminUserRecord; compact?: boolean }) {
+  const name = record.nombresApellidos || record.name || record.email;
+  return (
+    <span className="flex items-center gap-2.5 min-w-0">
+      <span className={compact ? 'scale-75 -m-1.5' : ''}>
+        <UserPhoto record={record} />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-madera-800 truncate">{name}</span>
+        <span className="block text-xs text-madera-500 truncate">
+          {record.email}
+          {record.codigoEstudiantil ? ` · ${record.codigoEstudiantil}` : ''}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+// The suggestions under an email field, like Gmail's: each one a person who already signed in. `active` is the one
+// the arrow keys are on.
+export function SuggestionList({ items, active, onPick, id }: { items: AdminUserRecord[]; active: number; onPick: (record: AdminUserRecord) => void; id: string }) {
+  if (items.length === 0) return null;
+  return (
+    <ul id={id} role="listbox" className="mt-1 border border-papel-400 bg-papel-50 shadow-[0_6px_18px_rgba(62,39,35,0.18)] max-h-64 overflow-y-auto">
+      {items.map((record, index) => (
+        <li key={record.uid} role="option" aria-selected={index === active}>
+          <button
+            type="button"
+            // Mouse down, not click: the field keeps its focus and does not close the list first.
+            onMouseDown={(event) => {
+              event.preventDefault();
+              onPick(record);
+            }}
+            className={`w-full text-left px-3 py-2 cursor-pointer ${index === active ? 'bg-oro-300/40' : 'hover:bg-papel-200'}`}
+          >
+            <PersonLine record={record} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Who an email belongs to, under the field: the person (when they already signed in) or that they have not yet.
+export function EmailIdentity({ email, people }: { email: string; people: AdminUserRecord[] }) {
+  const key = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key)) return null;
+  const person = people.find((u) => u.email?.trim().toLowerCase() === key);
+  return person ? (
+    <span className="flex items-center gap-2 mt-1.5 px-2.5 py-1.5 bg-musgo-50 border border-musgo-200">
+      <PersonLine record={person} compact />
+    </span>
+  ) : (
+    <span className="block mt-1.5 text-xs text-madera-500">Aún no ha ingresado al juego: cuando lo haga, aparecerán su nombre y su foto.</span>
+  );
+}
+
+// An email field that suggests the people who already signed in (by email, name or code) and says who the email
+// belongs to. Picking a suggestion fills the email and hands the person to `onPick` (to fill their name, say).
+export function EmailField({
+  value,
+  onChange,
+  onPick,
+  people,
+  exclude,
+  placeholder,
+  label,
+  autoFocus,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onPick?: (record: AdminUserRecord) => void;
+  people: AdminUserRecord[];
+  exclude?: Set<string>;
+  placeholder?: string;
+  label: string;
+  autoFocus?: boolean;
+  className: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const items = open ? matchPeople(people, value, exclude) : [];
+  // An exact email already chosen needs no list.
+  const shown = items.length === 1 && items[0].email.toLowerCase() === value.trim().toLowerCase() ? [] : items;
+  const listId = `sugerencias-${label.replace(/\W+/g, '-')}`;
+  const pick = (record: AdminUserRecord) => {
+    onChange(record.email);
+    onPick?.(record);
+    setOpen(false);
+  };
+  return (
+    <span className="block">
+      <input
+        type="email"
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+          setActive(0);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (!shown.length) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActive((i) => (i + 1) % shown.length);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActive((i) => (i - 1 + shown.length) % shown.length);
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            pick(shown[Math.min(active, shown.length - 1)]);
+          } else if (e.key === 'Escape') {
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+        placeholder={placeholder}
+        aria-label={label}
+        role="combobox"
+        aria-expanded={shown.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        autoComplete="off"
+        autoFocus={autoFocus}
+        className={className}
+      />
+      <SuggestionList items={shown} active={active} onPick={pick} id={listId} />
+      {!shown.length && <EmailIdentity email={value} people={people} />}
+    </span>
   );
 }

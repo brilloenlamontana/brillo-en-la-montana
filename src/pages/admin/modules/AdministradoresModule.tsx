@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { addAdmin, addDocente, emailKey, isValidEmail, removeAdmin, removeDocente, renameAdmin, setDocenteActivo, type AdminAccount } from '@/services/adminService';
 import { isUnivalleEmail } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON, shortDate, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
-import { ActionMenu, DialogShell, EmptyState, PageHeader, SearchInput, TableEmpty } from '../ui';
+import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON, shortDate, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TD_START, TH, TH_START, THEAD, TR } from '../format';
+import { ActionMenu, DialogShell, EmailField, EmptyState, PageHeader, SearchInput, TableEmpty } from '../ui';
 
 // Administradores: who has full access to the dashboard, and creating, renaming or removing them. Only administrators
 // reach this module (AdminPage guards the route; the check below is a second fence). Where a role comes from is
@@ -64,13 +64,13 @@ function AdminRow({
   );
   return (
     <tr className={TR}>
-      <td className={TD}>
+      <td className={TD_START}>
         <div className="flex items-center gap-3 min-w-0">
           <AdminPhoto admin={admin} />
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold text-madera-800 break-words">{admin.name || 'Sin nombre'}</span>
-              {isMe && <span className="px-2 py-0.5 rounded-md bg-madera-800 text-oro-300 text-[11px] font-bold uppercase tracking-wider">Tú</span>}
+              {isMe && <span className="inline-flex items-center h-5 px-2 rounded-md bg-madera-800 text-oro-300 text-[11px] leading-none font-bold uppercase tracking-wider">Tú</span>}
             </p>
             <p className="text-xs text-madera-500 truncate" title={admin.email}>
               {admin.email}
@@ -83,9 +83,9 @@ function AdminRow({
           </div>
         </div>
       </td>
-      <td className={`${TD} hidden md:table-cell text-center`}>{docenteChip}</td>
-      <td className={`${TD} hidden md:table-cell text-center`}>{ingresoChip}</td>
-      <td className={`${TD} hidden lg:table-cell text-center text-xs text-madera-500`}>
+      <td className={`${TD} hidden md:table-cell`}>{docenteChip}</td>
+      <td className={`${TD} hidden md:table-cell`}>{ingresoChip}</td>
+      <td className={`${TD} hidden lg:table-cell text-xs text-madera-500`}>
         {admin.createdAt ? (
           <>
             {shortDate(admin.createdAt)}
@@ -105,6 +105,9 @@ function AdminRow({
 }
 
 function NewAdminDialog({ admins, onClose }: { admins: AdminAccount[]; onClose: () => void }) {
+  const { users } = useAdminData();
+  // Who is already an administrator is not suggested again.
+  const yaAdmins = useMemo(() => new Set(admins.map((each) => each.email)), [admins]);
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -162,19 +165,20 @@ function NewAdminDialog({ admins, onClose }: { admins: AdminAccount[]; onClose: 
           void save();
         }}
       >
-        <label className="block">
+        <div className="block">
           <span className="block text-xs font-bold uppercase tracking-wide text-madera-500 mb-1">Correo</span>
-          <input
-            type="email"
-            autoFocus
-            autoComplete="off"
+          <EmailField
             value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
+            onChange={(value) => {
+              setEmail(value);
               setError('');
             }}
-            placeholder="nombre.apellido@correounivalle.edu.co"
-            aria-invalid={typed && (!valid || already)}
+            onPick={(person) => !name.trim() && setName(person.nombresApellidos || person.name || '')}
+            people={users}
+            exclude={yaAdmins}
+            placeholder="Escribe un correo, un nombre o un código"
+            label="Correo del nuevo administrador"
+            autoFocus
             className={`${FIELD} w-full`}
           />
           {typed && !valid ? (
@@ -183,10 +187,8 @@ function NewAdminDialog({ admins, onClose }: { admins: AdminAccount[]; onClose: 
             <span className="block text-xs text-carmesi mt-1">Este correo ya es administrador.</span>
           ) : notUnivalle ? (
             <span className="block text-xs text-oro-600 font-semibold mt-1">No es un correo de Univalle (@correounivalle.edu.co). Verifica que sea la cuenta con la que esa persona inicia sesión.</span>
-          ) : (
-            <span className="block text-xs text-madera-400 mt-1">Usa su correo institucional de Univalle. Tendrá el rol desde su próximo ingreso.</span>
-          )}
-        </label>
+          ) : null}
+        </div>
         <label className="block">
           <span className="block text-xs font-bold uppercase tracking-wide text-madera-500 mb-1">
             Nombre <span className="normal-case font-medium text-madera-400">(opcional)</span>
@@ -327,10 +329,10 @@ export default function AdministradoresModule() {
             </colgroup>
             <thead className={THEAD}>
               <tr>
-                <th className={TH}>Administrador</th>
-                <th className={`${TH} hidden md:table-cell text-center`}>Docente</th>
-                <th className={`${TH} hidden md:table-cell text-center`}>Acceso</th>
-                <th className={`${TH} hidden lg:table-cell text-center`}>Creado</th>
+                <th className={TH_START}>Administrador</th>
+                <th className={`${TH} hidden md:table-cell`}>Docente</th>
+                <th className={`${TH} hidden md:table-cell`}>Acceso</th>
+                <th className={`${TH} hidden lg:table-cell`}>Creado</th>
                 <th className={TH}>
                   <span className="sr-only">Opciones</span>
                 </th>

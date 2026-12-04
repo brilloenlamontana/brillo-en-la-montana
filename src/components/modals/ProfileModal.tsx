@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CharacterThumb } from '@/components/CharacterThumb';
-import { CHARACTERS } from '@/data/characters';
+import { CHARACTERS, characterStory } from '@/data/characters';
 import { isNicknameTaken, saveProfile } from '@/services/userService';
 import { useAuthStore, type UserData } from '@/store/authStore';
 
@@ -236,7 +236,22 @@ export function ProfileModal({ user, onClose }: ProfileModalProps) {
               </div>
             )}
 
-
+            {/* Who the character is, the same text read when choosing it (the selection screen is not shown again). */}
+            {character && (
+              <section aria-labelledby="profile-story" className="rounded-2xl border border-madera-600/20 bg-papel-50/80 p-3">
+                <p id="profile-story" className="text-[11px] font-bold uppercase tracking-wider text-madera-600">
+                  Quién es tu personaje
+                </p>
+                <ul className="flex flex-wrap gap-1.5 mt-2" aria-label="Se destacan por">
+                  {characterStory(character).traits.map((trait) => (
+                    <li key={trait} className="rounded-full border border-oro-600/60 bg-oro-300/25 px-2.5 py-0.5 text-[11px] sm:text-xs font-semibold text-madera-800">
+                      {trait}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs sm:text-[13px] leading-relaxed text-madera-800 select-text">{characterStory(character).description}</p>
+              </section>
+            )}
           </div>
 
           {/* Right: the character in 3D */}

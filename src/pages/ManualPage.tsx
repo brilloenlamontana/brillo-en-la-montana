@@ -6,8 +6,8 @@ import { ManualContent } from '@/components/manual/UserManual';
 export default function ManualPage() {
   const navigate = useNavigate();
   return (
-    <main className="w-screen h-dvh bg-madera-900 p-0 sm:p-4">
-      <div className="h-full max-w-6xl mx-auto sm:rounded-3xl sm:border-[3px] border-madera-600 overflow-hidden shadow-2xl">
+    <main className="manual-print-frame w-screen h-dvh bg-madera-900 p-0 sm:p-4">
+      <div className="manual-print-frame h-full max-w-6xl mx-auto sm:rounded-3xl sm:border-[3px] border-madera-600 overflow-hidden shadow-2xl">
         <ManualContent onClose={() => navigate('/login')} />
       </div>
     </main>

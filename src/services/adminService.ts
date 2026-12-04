@@ -20,6 +20,7 @@ import { getDesafio3Summary } from '@/game/challenges/desafio3/mission';
 import { countDerrotas, getCierreSummary } from '@/game/challenges/relatoCierre/mission';
 import { isDevUser, useAuthStore, type UserData } from '@/store/authStore';
 import { newGameProgress, normalizeProgress, STARS, useProgressStore, type GameProgress } from '@/store/progressStore';
+import { raceOfAvatar } from '@/data/characters';
 import { formatFullName } from '@/data/univalle';
 import { db } from './firebase';
 import { nicknameKey } from './userService';
@@ -652,6 +653,8 @@ export const exportUsersToCSV = (users: AdminUserRecord[], docenteEmails?: Set<s
     'Facultad',
     'Programa Académico',
     'Personaje en el Juego',
+    'Raza del Personaje',
+    'Cualidades de la Raza',
     'Nombre del Personaje',
     'Misión 1 (Avance)',
     'Misión 1 (Completada)',
@@ -765,6 +768,8 @@ export const exportUsersToCSV = (users: AdminUserRecord[], docenteEmails?: Set<s
     escapeCSV(u.facultadNombre || u.facultadCodigo || 'No especificada'),
     escapeCSV(u.programaNombre || u.programaCodigo || 'No especificado'),
     escapeCSV(u.avatarName || 'Pendiente'),
+    escapeCSV(raceOfAvatar(u.avatarName)?.name ?? 'Pendiente'),
+    escapeCSV(raceOfAvatar(u.avatarName)?.traits.join(', ') ?? 'Pendiente'),
     escapeCSV(u.nickname || 'Sin alias'),
     ...missionColumns(u),
     escapeCSV(u.acceptedLaw1581 ? 'Autorizado' : 'Pendiente'),
