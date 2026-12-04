@@ -1,15 +1,18 @@
 // The cells of the tables below are written as [cell, cell] pairs of JSX: they are table data, not lists of siblings,
 // and Tabla gives each row its key.
 /* oxlint-disable react/jsx-key */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { RACES, type RaceId } from '@/data/characters';
+import { useAuthStore } from '@/store/authStore';
 import { useUIStore } from '@/store/uiStore';
 
 // The user manual of the game, written for students (and, at the end, for the DEXIA administrators). It is shown in
 // two places with the same content: as a window over any screen (ManualModal, opened with ManualButton) and as a page
 // of its own (/manual, ManualPage). Everything uses the palette of the game (index.css): parchment, wood, gold, moss.
 
-type Section = { id: string; title: string; body: ReactNode };
+// `adminOnly`: shown only to administrators (the rest of the readers never see it, not even in the index).
+type Section = { id: string; title: string; body: ReactNode; adminOnly?: boolean };
 
 const H3 = 'font-serif font-bold text-base sm:text-lg text-madera-800 mt-5 mb-1.5';
 const P = 'text-sm sm:text-[15px] leading-relaxed text-madera-800 mb-3';
@@ -77,33 +80,44 @@ function Tabla({ head, rows }: { head: [string, string]; rows: [ReactNode, React
   );
 }
 
+// The six peoples in the order of the carousel, with how the manual names them (both genders).
+const PEOPLE: [string, RaceId][] = [
+  ['Draconiana o Draconiano', 'draconiano'],
+  ['Elfa o Elfo', 'elfo'],
+  ['Enana o Enano', 'enano'],
+  ['Gnoma o Gnomo', 'gnomo'],
+  ['Humana o Humano', 'humano'],
+  ['Tiefling', 'tiflin'],
+];
+
 const Estrella = () => <span className="text-oro-600" aria-hidden="true">★</span>;
 
-const SECTIONS: Section[] = [
+const SECTION_LIST: Section[] = [
   {
     id: 'que-es',
-    title: '1. Qué es Brillo en la montaña',
+    title: 'Qué es Brillo en la montaña',
     body: (
       <>
         <p className={P}>
-          <strong>Brillo en la montaña</strong> es un videojuego de aventura en 3D de la Dirección de Desarrollo Estudiantil y Éxito Académico
-          (DEXIA) de la Universidad del Valle, hecho para sus estudiantes de pregrado. Se juega en el navegador, en computador o en celular, sin
-          instalar nada.
+          <strong>Brillo en la montaña</strong> es un juego de aventura creado por Universidad y Culturas con el apoyo de la Dirección de Desarrollo
+          Estudiantil y Éxito Académico (DEXIA) de la Universidad del Valle. Se trata de una versión abreviada de un <strong>Viaje Heroico</strong>, en el
+          que los jugadores van a emprender una búsqueda en la cual aprenden sobre sí mismos.
         </p>
         <p className={P}>
-          Alguien robó el cáliz de madera que mantenía fértil la tierra de la Villa de Boj. Tu misión es recuperarlo: cruzar el Pantano de la
-          Tristeza, atravesar el Bosque de la Oscuridad y subir por los túneles de una mina hasta la Cumbre, donde está el santuario que lo guarda.
+          El Viaje del Héroe es una estructura narrativa que representa el proceso de transformación que experimenta un personaje cuando abandona su
+          mundo conocido, se enfrenta a situaciones desconocidas, supera dificultades y regresa con nuevos aprendizajes.
         </p>
-        <Nota title="La idea del juego">
-          A la cumbre no se llega solo con fuerza. En cada tramo hay alguien que te ofrece su ayuda: quien la acepta recibe indicaciones y los
-          objetos que necesita. Pedir ayuda a tiempo es parte de avanzar, en el juego y en la universidad.
-        </Nota>
+        <p className={P}>
+          Esta aventura inicia en la Villa de Boj con el robo de un cáliz que mantenía la fertilidad y prosperidad del lugar. Tu misión es
+          recuperarlo: cruzar el Pantano de la Tristeza, atravesar el Bosque de la Oscuridad y subir por los túneles de una mina hasta la Cumbre, donde
+          está el santuario que lo guarda.
+        </p>
       </>
     ),
   },
   {
     id: 'requisitos',
-    title: '2. Qué necesitas',
+    title: 'Qué necesitas',
     body: (
       <>
         <ul className={UL}>
@@ -125,7 +139,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'ingreso',
-    title: '3. Ingreso y registro',
+    title: 'Ingreso y registro',
     body: (
       <>
         <ol className={OL}>
@@ -153,7 +167,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'personaje',
-    title: '4. Crea tu aventurero',
+    title: 'Crea tu aventurero',
     body: (
       <>
         <ol className={OL}>
@@ -161,29 +175,62 @@ const SECTIONS: Section[] = [
             Elige si tu aventurero será <strong>mujer</strong> u <strong>hombre</strong>.
           </li>
           <li>
-            Recorre los seis personajes con las flechas del carrusel: Draconiana o Draconiano, Elfa o Elfo, Enana o Enano, Gnoma o Gnomo, Humana o
-            Humano y Tiflin. Todos juegan igual; cambia su aspecto y su estatura.
+            Recorre los seis personajes con las flechas del carrusel o tocando sus retratos: Draconiana o Draconiano, Elfa o Elfo, Enana o Enano,
+            Gnoma o Gnomo, Humana o Humano y Tiefling. Junto a cada uno se cuenta cómo es su pueblo y en qué se destaca: léelo y elige el que más vaya
+            contigo. Todos juegan igual; cambian su historia, su aspecto y su estatura.
           </li>
           <li>
             Escribe el <strong>nombre de tu aventurero</strong> (hasta 16 caracteres) y presiona <strong>Comenzar Aventura</strong>.
           </li>
         </ol>
-        <Figura src="personaje" alt="Pantalla Crea tu Aventurero" caption="Usa las flechas para ver los seis personajes antes de elegir." />
+        <Figura src="personaje" alt="Pantalla Crea tu Aventurero" caption="Conoce a los seis personajes antes de elegir." />
+        <h3 className={H3}>En qué se destaca cada personaje</h3>
+        <Tabla
+          head={['Personaje', 'Se destaca por']}
+          rows={PEOPLE.map(([label, race]) => {
+            const [first, second, third] = RACES[race].traits;
+            return [label, `${first}, ${second.toLowerCase()} y ${third.toLowerCase()}`];
+          })}
+        />
+        <p className={P}>
+          La descripción completa de cada uno se lee al elegirlo. La de tu personaje la puedes volver a leer cuando quieras en tu <strong>perfil</strong>.
+        </p>
         <Nota tone="carmesi" title="Elige con calma">
-          El personaje no se puede cambiar después. Solo se reemplaza si lo pierdes por un tercer bajo rendimiento (sección 9), y ese personaje ya
-          no se puede volver a escoger. El nombre sí lo puedes cambiar cuando quieras desde tu perfil.
+          El personaje no se puede cambiar una vez inicies la aventura, a menos que pierdas todas sus vidas. Si eso llegara a pasar, tendrás que
+          elegir un nuevo personaje y volver a empezar desde cero. Algo que sí puedes modificar es el nombre de tu aventurero, desde tu perfil.
         </Nota>
         <p className={P}>
-          La primera vez que entras al mundo se reproduce un <strong>video introductorio</strong> que cuenta el robo del cáliz. La primera vez no
-          se puede saltar: sube el volumen. Después puedes volver a verlo cuando quieras con el botón de la <strong>película</strong> de la barra de
-          arriba.
+          La primera vez que juegues se va a reproducir un <strong>video</strong> donde se cuenta la historia de la Villa y todo lo que ha ocurrido
+          antes de tu llegada. No puedes saltarlo ni acelerar su reproducción: sube el volumen y escucha con atención. Puedes volver a ver este video
+          en otro momento con el botón de la <strong>película</strong> de la barra superior.
         </p>
       </>
     ),
   },
   {
+    id: 'perfil',
+    title: 'Tu perfil y tu avance',
+    body: (
+      <>
+        <ul className={UL}>
+          <li>
+            Tu retrato, arriba a la derecha, abre el <strong>perfil</strong>: tu personaje, tu registro académico y el nombre de tu aventurero, que es lo
+            único que puedes cambiar (se guarda solo).
+          </li>
+          <li>
+            El avance se <strong>guarda automáticamente</strong> cada vez que logras algo. Al volver a entrar apareces en el último punto de control:
+            normalmente, frente a la casa de quien te ayuda en ese desafío.
+          </li>
+          <li>
+            <strong>Salir</strong> cierra tu sesión. Úsalo siempre en computadores compartidos.
+          </li>
+        </ul>
+      </>
+    ),
+  },
+  {
     id: 'controles',
-    title: '5. Cómo moverte',
+    title: 'Cómo moverte',
     body: (
       <>
         <h3 className={H3}>En computador</h3>
@@ -219,7 +266,7 @@ const SECTIONS: Section[] = [
           ]}
         />
         <Figura src="celular" alt="El juego en un celular en horizontal" caption="En celular: palanca a la izquierda y botones Correr y Saltar a la derecha." />
-        <Nota tone="musgo" title="Cuando puedes hacer algo, el juego te avisa">
+        <Nota tone="musgo" title="Cuando puedas hacer algo, recibirás una indicación">
           Al acercarte a un personaje, un tablón o un objeto aparece un aviso como «Presiona E para hablar con la aldeana». Si no aparece, acércate un
           poco más.
         </Nota>
@@ -228,7 +275,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'pantalla',
-    title: '6. Qué hay en la pantalla',
+    title: 'Qué hay en la pantalla',
     body: (
       <>
         <Figura src="hud" alt="Pantalla del juego con sus indicadores" caption="Indicadores de la partida." />
@@ -260,12 +307,12 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'mochila',
-    title: '7. La mochila y los objetos',
+    title: 'La mochila y los objetos',
     body: (
       <>
         <p className={P}>
-          El botón de la mochila (arriba a la derecha) muestra <strong>«Qué debes hacer»</strong>, que es tu objetivo actual, y los objetos del desafío
-          en el que estás. Cada desafío tiene tres.
+          El botón de la mochila (arriba a la derecha) es un <strong>recurso de consulta</strong>: te recuerda tu objetivo y te señala los
+          <strong> 3 objetos</strong> que necesitas en cada desafío.
         </p>
         <Figura src="mochila" alt="Mochila con tres objetos" caption="La mochila: tu objetivo y el estado de cada objeto." />
         <ul className={UL}>
@@ -277,11 +324,11 @@ const SECTIONS: Section[] = [
           </li>
           <li>
             Para <strong>usarlo</strong>, presiona su número (<Tecla>1</Tecla>, <Tecla>2</Tecla> o <Tecla>3</Tecla>) o toca su casilla en la barra rápida.
-            Para qué sirve cada uno no te lo dice nadie: descubrirlo es parte del reto.
+            Al recogerlo, un aviso te dice para qué sirve; también lo ves bajo el objeto en la mochila.
           </li>
           <li>Después de usar un objeto, el juego te dice en un aviso qué pasó.</li>
         </ul>
-        <Nota title="Sin objetos no hay cómo defenderse">
+        <Nota title="Sin objetos no podrás avanzar">
           Los objetos se consiguen en la casa de quien te ofrece ayuda. Si rechazas la ayuda, la casa queda cerrada. Siempre puedes volver a hablar
           con ese personaje y aceptarla.
         </Nota>
@@ -290,7 +337,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'mapa',
-    title: '8. El mapa del viaje',
+    title: 'El mapa del viaje',
     body: (
       <>
         <p className={P}>
@@ -311,19 +358,24 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'vidas',
-    title: '9. Vida, estrellas y bajos rendimientos',
+    title: 'Vida, estrellas y bajos rendimientos',
     body: (
       <>
         <p className={P}>
-          Los enemigos y los peligros te quitan <strong>vida</strong>. Cuando llega a cero, el juego lo llama un <strong>bajo rendimiento</strong>, como en
-          la universidad, y pierdes una de tus tres estrellas. Un bajo no es el final: es un aviso para cambiar de estrategia.
+          Tienes <strong>tres estrellas</strong> <Estrella /><Estrella /><Estrella />: son tus <strong>vidas</strong>, las oportunidades que tienes para
+          terminar la aventura con tu personaje. La <strong>barra de vida</strong> es otra cosa: es tu salud en este momento, de 0 a 100, y baja con cada
+          golpe de los enemigos y los peligros.
+        </p>
+        <p className={P}>
+          Cuando la barra de vida llega a cero, el juego lo llama un <strong>bajo rendimiento</strong>, como en la universidad, y pierdes una estrella;
+          la barra vuelve a llenarse. Un bajo no es el final: es un aviso para cambiar de estrategia.
         </p>
         <Tabla
           head={['Qué pasa', 'Qué significa']}
           rows={[
             [<>Primer bajo <Estrella /><Estrella /></>, 'Vuelves al inicio del desafío y conservas lo que ya lograste. Todavía estás a tiempo de recuperarte.'],
             [<>Segundo bajo <Estrella /></>, 'Vuelves a la Villa de Boj y la aventura empieza de nuevo. Te queda una estrella.'],
-            ['Tercer bajo', 'Pierdes a tu personaje. Eliges otro y empiezas desde el principio con tres estrellas.'],
+            ['Tercer bajo', 'Se acabaron tus vidas y pierdes a tu personaje. Eliges otro y empiezas desde el principio con tres estrellas.'],
             ['Tienes una estrella extra', 'Si te derrotan, pierdes la estrella extra en lugar de caer en bajo rendimiento.'],
           ]}
         />
@@ -336,66 +388,8 @@ const SECTIONS: Section[] = [
     ),
   },
   {
-    id: 'aventura',
-    title: '10. La aventura paso a paso',
-    body: (
-      <>
-        <p className={P}>Esta guía te orienta sin contarte las soluciones. En todos los desafíos el orden es el mismo: hablar, aceptar la ayuda, recoger los objetos y descubrir para qué sirven.</p>
-        <h3 className={H3}>Desafío 1: Villa de Boj y Pantano de la Tristeza</h3>
-        <ol className={OL}>
-          <li>Lee el <strong>anuncio del alcalde</strong> en el tablón junto al portón de la villa.</li>
-          <li>Habla con la <strong>aldeana</strong> junto al pozo de la plaza. Si vuelves a hablarle después de aceptar su ayuda, te dice qué hacer ahora. Lo mismo hacen Imeri, el elfo y Hedrig: una vez aceptas su ayuda, al volver te indican el siguiente paso.</li>
-          <li>Sigue el camino hasta la casa de <strong>Imeri</strong>, la cazadora. Dentro hay siete cosas para recoger.</li>
-          <li>Cruza el pantano. Allí hay un gigante de piedra, mosquitos enormes y pozos de lodo.</li>
-        </ol>
-        <h3 className={H3}>Desafío 2: Valle del Elfo y Bosque de la Oscuridad</h3>
-        <ol className={OL}>
-          <li>Al pie del árbol gigante te espera el <strong>elfo</strong>. Su casa está en la copa: sube por la escalera.</li>
-          <li>En el bosque hay duendes que atacan en grupo. Además te da <strong>hambre</strong>: la barra baja con el tiempo.</li>
-          <li>No todas las frutas del bosque son buenas.</li>
-          <li>Para salir del bosque necesitas encontrar el sendero.</li>
-        </ol>
-        <h3 className={H3}>Desafío 3: Pueblo de Hedrig y Túneles de la Cumbre</h3>
-        <ol className={OL}>
-          <li>En el pueblo minero vive <strong>Hedrig</strong>. Escucha su historia con atención.</li>
-          <li>Dentro de la mina las galerías se cruzan y es fácil perderse.</li>
-          <li>En los túneles hay alguien que llora y persigue a quien entra.</li>
-          <li>Al final un guardián cuida la escalera y reta a quien quiera subir.</li>
-        </ol>
-        <h3 className={H3}>Cierre: la Cumbre y el Santuario</h3>
-        <p className={P}>En la cumbre te recibe la guardiana del santuario. Escúchala, entra y toma el cáliz del altar. El juego termina con una escena final y un resumen de tu recorrido.</p>
-        <h3 className={H3}>Dos tareas opcionales</h3>
-        <p className={P}>
-          A la salida del pantano y a la salida del bosque hay dos encuentros escondidos que no son obligatorios. Cada uno se resuelve con paciencia,
-          en tres pasos, y entrega una <strong>estrella extra</strong> que te protege de un bajo rendimiento.
-        </p>
-      </>
-    ),
-  },
-  {
-    id: 'perfil',
-    title: '11. Tu perfil y tu avance',
-    body: (
-      <>
-        <ul className={UL}>
-          <li>
-            Tu retrato, arriba a la derecha, abre el <strong>perfil</strong>: tu personaje, tu registro académico y el nombre de tu aventurero, que es lo
-            único que puedes cambiar (se guarda solo).
-          </li>
-          <li>
-            El avance se <strong>guarda automáticamente</strong> cada vez que logras algo. Al volver a entrar apareces en el último punto de control:
-            normalmente, frente a la casa de quien te ayuda en ese desafío.
-          </li>
-          <li>
-            <strong>Salir</strong> cierra tu sesión. Úsalo siempre en computadores compartidos.
-          </li>
-        </ul>
-      </>
-    ),
-  },
-  {
     id: 'problemas',
-    title: '12. Si algo no funciona',
+    title: 'Si algo no funciona',
     body: (
       <>
         <Tabla
@@ -408,7 +402,6 @@ const SECTIONS: Section[] = [
             ['No escucho nada', 'Revisa el panel de sonido del juego (ícono del parlante) y el volumen del equipo. En celular, quita el modo silencio.'],
             ['No sé a dónde ir', 'Abre la mochila para leer tu objetivo y mira el punto dorado del minimapa.'],
             ['Una puerta no abre', 'Esa casa se abre cuando aceptas la ayuda de su dueño. Vuelve a hablar con el personaje que te envió.'],
-            ['Quedé atrapado en un pozo', 'Revisa lo que llevas en la mochila. Si no llevas lo necesario, no hay salida: por eso conviene recoger todo antes de entrar.'],
             ['La pantalla quedó en negro o con un error gráfico', 'Recarga la página. El juego recuerda el problema y la próxima vez usa un modo gráfico más compatible.'],
           ]}
         />
@@ -420,30 +413,40 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'admin',
-    title: '13. Para administradores de DEXIA',
+    adminOnly: true,
+    title: 'Para administradores de DEXIA',
     body: (
       <>
         <p className={P}>
           Las cuentas administradoras entran por la misma portada y llegan directo al <strong>Panel de Administración</strong>. El panel muestra en vivo el
           avance de los estudiantes, sin recargar la página.
         </p>
-        <Figura src="panel" alt="Panel de administración" caption="Panel de administración: indicadores, buscador, filtros y tabla de jugadores." />
+        <Figura src="panel" alt="Resumen del panel de administración" caption="El Resumen: cómo va el periodo, en qué etapa están los estudiantes y la actividad reciente." />
+        <p className={P}>
+          El menú de la izquierda lleva a cada módulo. Arriba se elige el <strong>periodo académico</strong> que se quiere ver.
+        </p>
         <ul className={UL}>
           <li>
-            <strong>Indicadores:</strong> jugadores registrados, cuántos superaron cada misión, cuántos completaron el juego y cuántos obtuvieron cada bono.
+            <strong>Resumen:</strong> estudiantes del periodo, cuántos superaron cada misión, cuántos completaron el juego, los bonos obtenidos y en qué
+            etapa va cada uno.
           </li>
           <li>
-            <strong>Buscar y filtrar:</strong> por nombre, código, correo, nombre de aventurero o programa; por sede y por tipo de usuario.
+            <strong>Estudiantes:</strong> la lista con el avance de cada uno. Se busca por nombre, código, correo o programa y se filtra por docente,
+            materia y grupo, y sede. <strong>Exportar CSV</strong> descarga lo que esté en pantalla en un archivo que abre en Excel.
           </li>
           <li>
-            <strong>Ver ficha:</strong> datos académicos, personaje, estrellas, derrotas, personajes perdidos y el paso a paso de cada misión con las
-            decisiones que tomó el estudiante.
+            <strong>Ver ficha:</strong> datos académicos, personaje con su raza y cualidades, estrellas, derrotas, personajes perdidos y el paso a paso de
+            cada misión con las decisiones que tomó el estudiante. Desde la ficha se pueden restablecer sus niveles, de a un estudiante a la vez.
           </li>
           <li>
-            <strong>Exportar CSV:</strong> descarga los registros que estén en pantalla (todos o los filtrados) en un archivo que abre en Excel.
+            <strong>Docentes, Materias y grupos, y Periodos académicos:</strong> crear las cuentas de los docentes, las materias con sus grupos y los
+            estudiantes de cada grupo (pegando sus correos), y los semestres. Cada docente solo ve a los estudiantes de sus grupos.
           </li>
           <li>
-            <strong>Jugar:</strong> permite al administrador jugar como un estudiante.
+            <strong>Administradores:</strong> dar o quitar el acceso de administrador por correo.
+          </li>
+          <li>
+            <strong>Jugar:</strong> continuar la partida propia o empezar desde cero, como un estudiante más, sin afectar a los estudiantes.
           </li>
         </ul>
         <Figura src="ficha" alt="Ficha de un estudiante en el panel" caption="Ficha de un estudiante." />
@@ -452,34 +455,85 @@ const SECTIONS: Section[] = [
   },
 ];
 
+// The sections this reader may see, numbered by their place in the list (sections can be moved without renumbering).
+function useSections(): Section[] {
+  const isAdmin = useAuthStore((state) => state.user?.role === 'admin');
+  return useMemo(
+    () => SECTION_LIST.filter((section) => isAdmin || !section.adminOnly).map((section, index) => ({ ...section, title: `${index + 1}. ${section.title}` })),
+    [isAdmin],
+  );
+}
+
+// Prints the whole manual (or saves it as a PDF from the print window): the pictures load first, since they are only
+// fetched when scrolled to. What is printed is decided by the print styles of index.css (.manual-print).
+async function printManual() {
+  const pictures = [...document.querySelectorAll<HTMLImageElement>('.manual-print img')];
+  pictures.forEach((picture) => (picture.loading = 'eager'));
+  await Promise.all(
+    pictures
+      .filter((picture) => !picture.complete)
+      .map(
+        (picture) =>
+          new Promise((done) => {
+            picture.addEventListener('load', done, { once: true });
+            picture.addEventListener('error', done, { once: true });
+          }),
+      ),
+  );
+  window.print();
+}
+
 // The manual itself: an index (chips on a phone, a side list on a wide screen) and the sections, in a container that
 // scrolls on its own (the page body never scrolls in this app).
 export function ManualContent({ onClose }: { onClose?: () => void }) {
+  const sections = useSections();
   const scroller = useRef<HTMLDivElement>(null);
-  const [current, setCurrent] = useState(SECTIONS[0].id);
+  const [current, setCurrent] = useState(SECTION_LIST[0].id);
+  // The section chosen in the index while the page scrolls to it: it stays marked until the reader scrolls by hand.
+  // (Before, the last sections could not reach the top of the page, so the index marked an earlier one: choosing 12
+  // lit up 7.)
+  const chosen = useRef<string | null>(null);
 
   const go = (id: string) => {
-    scroller.current?.querySelector(`#manual-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    chosen.current = id;
     setCurrent(id);
+    scroller.current?.querySelector(`#manual-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  // Highlights in the index the section being read.
+  // Marks in the index the section being read: the last one whose title has gone past the top of the page, or the
+  // last section of all once the page is scrolled to the end.
   useEffect(() => {
     const root = scroller.current;
     if (!root) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-        if (visible) setCurrent(visible.target.id.replace('manual-', ''));
-      },
-      { root, rootMargin: '0px 0px -65% 0px' },
-    );
-    root.querySelectorAll('section[id^="manual-"]').forEach((section) => observer.observe(section));
-    return () => observer.disconnect();
-  }, []);
+    const update = () => {
+      if (chosen.current) return;
+      const sections = [...root.querySelectorAll<HTMLElement>('section[id^="manual-"]')];
+      if (!sections.length) return;
+      const line = root.getBoundingClientRect().top + 96;
+      let id = sections[0].id;
+      for (const section of sections) if (section.getBoundingClientRect().top <= line) id = section.id;
+      if (root.scrollTop + root.clientHeight >= root.scrollHeight - 4) id = sections[sections.length - 1].id;
+      setCurrent(id.replace('manual-', ''));
+    };
+    const byHand = () => {
+      chosen.current = null;
+    };
+    root.addEventListener('scroll', update, { passive: true });
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) root.addEventListener(type, byHand, { passive: true });
+    update();
+    return () => {
+      root.removeEventListener('scroll', update);
+      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) root.removeEventListener(type, byHand);
+    };
+  }, [sections]);
+
+  // On a phone the index is a row of chips: keep the marked one in sight.
+  useEffect(() => {
+    document.querySelector(`[data-manual-chip="${current}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current]);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-papel-100 text-madera-800">
+    <div className="manual-print manual-print-frame flex flex-col h-full min-h-0 bg-papel-100 text-madera-800">
       <header className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-7 sm:py-3 border-b-2 border-madera-600/20 bg-gradient-to-r from-papel-200 via-papel-50 to-papel-50 flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <img src="/univalle.svg" alt="Universidad del Valle" className="w-9 h-9 object-contain flex-shrink-0" />
@@ -490,6 +544,20 @@ export function ManualContent({ onClose }: { onClose?: () => void }) {
             </h1>
           </div>
         </div>
+        <div className="flex items-center gap-2 flex-shrink-0 print:hidden">
+        <button
+          type="button"
+          onClick={() => void printManual()}
+          title="Imprimir el manual o guardarlo como PDF"
+          className="h-9 px-3 rounded-full bg-papel-100 hover:bg-papel-300 active:scale-95 text-madera-600 hover:text-madera-800 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+        >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 9V3h12v6" />
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+            <path d="M6 14h12v7H6z" />
+          </svg>
+          <span className="hidden sm:inline">Imprimir o PDF</span>
+        </button>
         {onClose && (
           <button
             type="button"
@@ -502,14 +570,16 @@ export function ManualContent({ onClose }: { onClose?: () => void }) {
             </svg>
           </button>
         )}
+        </div>
       </header>
 
       {/* Index on a narrow screen: one row of chips that scrolls sideways. */}
-      <nav className="md:hidden flex gap-1.5 overflow-x-auto px-3 py-2 border-b border-madera-600/15 bg-papel-200/60 flex-shrink-0" aria-label="Contenido del manual">
-        {SECTIONS.map((section) => (
+      <nav className="print:hidden md:hidden flex gap-1.5 overflow-x-auto px-3 py-2 border-b border-madera-600/15 bg-papel-200/60 flex-shrink-0" aria-label="Contenido del manual">
+        {sections.map((section) => (
           <button
             key={section.id}
             type="button"
+            data-manual-chip={section.id}
             onClick={() => go(section.id)}
             className={`whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
               current === section.id ? 'bg-madera-600 text-oro-400 border-madera-800' : 'bg-papel-50 text-madera-600 border-papel-400'
@@ -520,11 +590,11 @@ export function ManualContent({ onClose }: { onClose?: () => void }) {
         ))}
       </nav>
 
-      <div className="flex flex-1 min-h-0">
-        <nav className="hidden md:block w-64 flex-shrink-0 overflow-y-auto border-r-2 border-madera-600/15 bg-papel-200/50 p-3" aria-label="Contenido del manual">
+      <div className="manual-print-frame flex flex-1 min-h-0">
+        <nav className="print:hidden hidden md:block w-64 flex-shrink-0 overflow-y-auto border-r-2 border-madera-600/15 bg-papel-200/50 p-3" aria-label="Contenido del manual">
           <p className="px-2 pb-2 text-[11px] font-bold uppercase tracking-wider text-carmesi font-serif">Contenido</p>
           <ul className="space-y-0.5">
-            {SECTIONS.map((section) => (
+            {sections.map((section) => (
               <li key={section.id}>
                 <button
                   type="button"
@@ -541,9 +611,9 @@ export function ManualContent({ onClose }: { onClose?: () => void }) {
           </ul>
         </nav>
 
-        <div ref={scroller} className="flex-1 min-w-0 overflow-y-auto scroll-smooth px-4 py-4 sm:px-8 sm:py-6">
+        <div ref={scroller} className="manual-print-frame flex-1 min-w-0 overflow-y-auto scroll-smooth px-4 py-4 sm:px-8 sm:py-6">
           <div className="max-w-3xl mx-auto">
-            {SECTIONS.map((section) => (
+            {sections.map((section) => (
               <section key={section.id} id={`manual-${section.id}`} className="pb-6 mb-6 border-b border-madera-600/15 last:border-0 scroll-mt-2">
                 <h2 className="font-serif font-bold text-xl sm:text-2xl text-madera-900 mb-3 pb-1 border-b-2 border-oro-600/60 inline-block">{section.title}</h2>
                 {section.body}
@@ -579,7 +649,7 @@ export function ManualModal({ onClose }: { onClose: () => void }) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-madera-900/70"
+      className="manual-print-frame fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-madera-900/70"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -587,7 +657,7 @@ export function ManualModal({ onClose }: { onClose: () => void }) {
     >
       <div
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-5xl h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-2rem)] rounded-2xl sm:rounded-3xl border-2 sm:border-[3px] border-madera-600 shadow-2xl overflow-hidden"
+        className="manual-print-frame w-full max-w-5xl h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-2rem)] rounded-2xl sm:rounded-3xl border-2 sm:border-[3px] border-madera-600 shadow-2xl overflow-hidden"
       >
         <ManualContent onClose={onClose} />
       </div>

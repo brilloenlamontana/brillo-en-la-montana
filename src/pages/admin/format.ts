@@ -98,10 +98,34 @@ export const TOOLBAR_FIELD =
 export const TABLE_COUNT = 'text-xs font-semibold text-madera-500 md:ml-auto whitespace-nowrap';
 export const TABLE = 'w-full table-fixed text-sm text-madera-700 border-collapse';
 export const THEAD = 'bg-papel-200 text-madera-600 border-b border-papel-300';
-// Header cells: text columns to the left, figures and states centred (add text-center), actions to the right.
-export const TH = 'py-3 px-4 text-xs font-bold uppercase tracking-wider text-left';
-export const TD = 'py-3 px-4 align-middle';
+// Headers and cells are centred; only the first column (who the row is: a name with its email or photo) reads from the
+// left, header and cells alike (TH_START, TD_START). Never add text-left or text-center to these: two alignments on
+// one element fight and the one that wins depends on the order of Tailwind's stylesheet.
+export const TH = 'py-3 px-4 text-xs font-bold uppercase tracking-wider text-center';
+export const TH_START = 'py-3 px-4 text-xs font-bold uppercase tracking-wider text-left';
+export const TD = 'py-3 px-4 align-middle text-center';
+export const TD_START = 'py-3 px-4 align-middle text-left';
 export const TR = 'border-b border-papel-300 last:border-b-0 hover:bg-papel-100 transition-colors';
 // The last column: the row's main action (a small button) and its ⋮ menu.
 export const TD_ACTIONS = 'py-3 px-3 align-middle';
 export const ROW_BUTTON = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap bg-madera-600 hover:bg-madera-700 text-papel-100';
+
+// --- Recognising people by their email, with what the dashboard already has (the profiles of whoever signed in) ---
+
+const personText = (u: AdminUserRecord) => `${u.email} ${u.nombresApellidos ?? ''} ${u.name ?? ''} ${u.codigoEstudiantil ?? ''}`.toLowerCase();
+
+// The profiles that match what is being typed (email, name or student code), the closest first, at most `limit`.
+export function matchPeople(people: AdminUserRecord[], query: string, exclude?: Set<string>, limit = 6): AdminUserRecord[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+  return people
+    .filter((u) => u.email && !exclude?.has(u.email.trim().toLowerCase()) && personText(u).includes(q))
+    .sort((a, b) => Number(!a.email.toLowerCase().startsWith(q)) - Number(!b.email.toLowerCase().startsWith(q)))
+    .slice(0, limit);
+}
+
+// The profile with exactly this email, if that person ever signed in.
+export const findPerson = (people: AdminUserRecord[], email: string) => {
+  const key = email.trim().toLowerCase();
+  return key ? people.find((u) => u.email?.trim().toLowerCase() === key) : undefined;
+};

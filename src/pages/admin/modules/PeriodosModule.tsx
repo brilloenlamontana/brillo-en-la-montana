@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { AdminUserRecord } from '@/services/adminService';
 import { addPeriodo, isPeriodoId, nextPeriodo, PERIODO_BASE, renamePeriodo, setPeriodoActual } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { CARD, DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TR } from '../format';
+import { CARD, DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TD_START, TH, TH_START, THEAD, TR } from '../format';
 import { ActionMenu, DialogShell, EmptyState, PageHeader } from '../ui';
 
 const SAVE_ERROR = 'No se pudo guardar. Revisa la conexión y los permisos de administrador.';
@@ -41,7 +41,7 @@ export default function PeriodosModule() {
         }
       />
 
-      <div className="max-w-4xl">
+      <div>
         <div className="space-y-4 min-w-0">
           {creating && <NuevoPeriodo sugerido={nextPeriodo(latest)} existentes={periodos.periodos} onDone={() => setCreating(false)} />}
 
@@ -64,10 +64,10 @@ export default function PeriodosModule() {
               </colgroup>
               <thead className={THEAD}>
                 <tr>
-                  <th className={TH}>Periodo</th>
+                  <th className={TH_START}>Periodo</th>
                   <th className={TH}>Estado</th>
-                  <th className={`${TH} hidden sm:table-cell text-center`}>Grupos</th>
-                  <th className={`${TH} hidden sm:table-cell text-center`}>Estudiantes</th>
+                  <th className={`${TH} hidden sm:table-cell`}>Grupos</th>
+                  <th className={`${TH} hidden sm:table-cell`}>Estudiantes</th>
                   <th className={TH}>
                     <span className="sr-only">Opciones</span>
                   </th>
@@ -78,18 +78,18 @@ export default function PeriodosModule() {
                   const actual = p === periodos.actual;
                   const enPantalla = p === periodo;
                   return (
-                    <tr key={p} className={`${TR} ${enPantalla ? 'bg-oro-300/20' : ''}`}>
-                      <td className={`${TD} font-mono font-bold text-base text-madera-800`}>{p}</td>
+                    <tr key={p} className={TR}>
+                      <td className={`${TD_START} font-mono font-bold text-base text-madera-800`}>{p}</td>
                       <td className={TD}>
-                        <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="flex flex-wrap items-center justify-center gap-1.5">
                           {actual && <span className="px-2.5 py-0.5 rounded-full bg-musgo-50 text-musgo-700 text-xs font-bold">Actual</span>}
                           {enPantalla && <span className="px-2.5 py-0.5 rounded-full bg-madera-800 text-oro-300 text-xs font-bold">En pantalla</span>}
                           {!actual && !enPantalla && <span className="text-xs text-madera-400">—</span>}
                         </span>
                       </td>
                       {/* Groups and students are only read for the period on screen. */}
-                      <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>{enPantalla ? grupos.length : '—'}</td>
-                      <td className={`${TD} hidden sm:table-cell text-center font-semibold text-madera-800`}>
+                      <td className={`${TD} hidden sm:table-cell font-semibold text-madera-800`}>{enPantalla ? grupos.length : '—'}</td>
+                      <td className={`${TD} hidden sm:table-cell font-semibold text-madera-800`}>
                         {!enPantalla ? '—' : loadingUsers ? '…' : estudiantes.length}
                       </td>
                       <td className={TD_ACTIONS}>

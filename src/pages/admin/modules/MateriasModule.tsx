@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { emailKey, type AdminUserRecord } from '@/services/adminService';
 import { assignStudents, isCodigoMateria, isGrupo, normalizeCodigo, parseEmails, removeGrupo, renameMateria, saveGrupo, setGrupoDocente, unassignStudent, type Grupo } from '@/services/periodoService';
 import { useAdminData } from '../adminDataContext';
-import { DANGER_BUTTON, FIELD, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TH, THEAD, TOOLBAR_FIELD } from '../format';
-import { ActionMenu, DialogShell, PageHeader, SearchInput, TableEmpty } from '../ui';
+import { DANGER_BUTTON, FIELD, matchPeople, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, SMALL_BUTTON, SMALL_FIELD, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TH, TH_START, THEAD, TOOLBAR_FIELD } from '../format';
+import { ActionMenu, DialogShell, PageHeader, SearchInput, SuggestionList, TableEmpty } from '../ui';
 
 // Courses and their groups in the period on screen. Administrators create courses and groups, give each group a
 // teacher and assign its students by email; a teacher only reads their own groups and who is in them.
@@ -219,11 +219,11 @@ function CourseTable({ toolbar, empty, readOnly = false, cursos, grupos, materia
             <th className={`${TH} px-2`}>
               <span className="sr-only">Abrir los grupos</span>
             </th>
-            <th className={`${TH} px-3`}>Materia</th>
-            <th className={`${TH} px-3 hidden md:table-cell text-center`}>Código</th>
-            <th className={`${TH} px-3 text-center`}>Grupos</th>
-            <th className={`${TH} px-3 hidden lg:table-cell text-center`}>Docentes</th>
-            <th className={`${TH} px-3 hidden sm:table-cell text-center`}>Estudiantes</th>
+            <th className={`${TH_START} px-3`}>Materia</th>
+            <th className={`${TH} px-3 hidden md:table-cell`}>Código</th>
+            <th className={`${TH} px-3`}>Grupos</th>
+            <th className={`${TH} px-3 hidden lg:table-cell`}>Docentes</th>
+            <th className={`${TH} px-3 hidden sm:table-cell`}>Estudiantes</th>
             <th className={`${TH} px-2`}>
               <span className="sr-only">Opciones</span>
             </th>
@@ -825,6 +825,16 @@ function AsignarDialog({ grupo, nombre, docente, periodo, registrados, onClose }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [buscar, setBuscar] = useState('');
+  // People who already signed in, suggested while an email is typed (not those already in the group or on the list).
+  const [activo, setActivo] = useState(0);
+  const [enfocado, setEnfocado] = useState(false);
+  const sugerencias = enfocado && !/[\s,;]/.test(texto.trim()) ? matchPeople(registrados, texto, new Set([...asignados, ...nuevos])) : [];
+  const elegir = (person: AdminUserRecord) => {
+    const email = person.email.trim().toLowerCase();
+    setNuevos((current) => (current.includes(email) ? current : [...current, email]));
+    setTexto('');
+    setActivo(0);
+  };
 
   const nombres = useMemo(() => namesByEmail(registrados), [registrados]);
   const yaAsignados = useMemo(() => new Set(asignados), [asignados]);
@@ -899,7 +909,9 @@ function AsignarDialog({ grupo, nombre, docente, periodo, registrados, onClose }
       >
         {nuevos.map((email) => (
           <span key={email} className="flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-musgo-50 border border-musgo-200 text-musgo-700 text-xs font-semibold max-w-full">
-            <span className="truncate">{email}</span>
+            <span className="truncate" title={email}>
+              {nombres.get(email) || email}
+            </span>
             <button
               onClick={() => setNuevos((current) => current.filter((each) => each !== email))}
               aria-label={`Quitar ${email}`}
@@ -911,26 +923,45 @@ function AsignarDialog({ grupo, nombre, docente, periodo, registrados, onClose }
         ))}
         <input
           value={texto}
-          onChange={(e) => setTexto(e.target.value)}
+          onChange={(e) => {
+            setTexto(e.target.value);
+            setActivo(0);
+          }}
+          onFocus={() => setEnfocado(true)}
           onPaste={(e) => {
             e.preventDefault();
             absorber(`${texto} ${e.clipboardData.getData('text')}`);
           }}
           onKeyDown={(e) => {
-            if (['Enter', ',', ';', ' ', 'Tab'].includes(e.key) && texto.trim()) {
+            if (sugerencias.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+              e.preventDefault();
+              setActivo((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + sugerencias.length) % sugerencias.length);
+            } else if (sugerencias.length && (e.key === 'Enter' || e.key === 'Tab') && !texto.includes('@')) {
+              // A name or code being typed: the highlighted person goes in.
+              e.preventDefault();
+              elegir(sugerencias[Math.min(activo, sugerencias.length - 1)]);
+            } else if (sugerencias.length && e.key === 'Enter' && sugerencias.some((p) => p.email.toLowerCase().startsWith(texto.trim().toLowerCase())) && !parseEmails(texto).valid.length) {
+              e.preventDefault();
+              elegir(sugerencias[Math.min(activo, sugerencias.length - 1)]);
+            } else if (['Enter', ',', ';', ' ', 'Tab'].includes(e.key) && texto.trim()) {
               e.preventDefault();
               absorber(texto);
             } else if (e.key === 'Backspace' && !texto && nuevos.length) {
               setNuevos((current) => current.slice(0, -1));
             }
           }}
-          onBlur={() => absorber(texto)}
-          placeholder={nuevos.length ? '' : 'nombre.apellido@correounivalle.edu.co'}
+          onBlur={() => {
+            setEnfocado(false);
+            absorber(texto);
+          }}
+          placeholder={nuevos.length ? '' : 'Correo, nombre o código; o pega una lista'}
           aria-label="Correos de los estudiantes"
           className="flex-1 min-w-[12rem] bg-transparent text-base sm:text-sm text-madera-800 placeholder-madera-300 focus:outline-none py-1 px-1"
           autoComplete="off"
         />
       </div>
+
+      <SuggestionList items={sugerencias} active={activo} onPick={elegir} id={`sugerencias-${grupo.id}`} />
 
       {rechazados.length > 0 && (
         <div className="rounded-xl border border-carmesi/40 bg-carmesi-claro p-2.5 text-xs text-carmesi">

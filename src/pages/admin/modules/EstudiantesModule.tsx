@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { raceOfAvatar } from '@/data/characters';
 import { FACULTADES_SORTED, programasOf, SEDES, SEDES_SORTED } from '@/data/univalle';
 import { getBonosSummary } from '@/game/challenges/bonos';
 import { getMissionSummary } from '@/game/challenges/desafio1/mission';
@@ -11,7 +12,7 @@ import { isNicknameTaken } from '@/services/userService';
 import { PERIODO_BASE } from '@/services/periodoService';
 import { STARS } from '@/store/progressStore';
 import { useAdminData } from '../adminDataContext';
-import { DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TH, THEAD, TOOLBAR_FIELD, TR, userMissions } from '../format';
+import { DANGER_BUTTON, FIELD, OPEN_BUTTON, PRIMARY_BUTTON, ROW_BUTTON, SECONDARY_BUTTON, SECTION_TITLE, TABLE, TABLE_COUNT, TABLE_TOOLBAR, TABLE_WRAP, TD, TD_ACTIONS, TD_START, TH, TH_START, THEAD, TOOLBAR_FIELD, TR, userMissions } from '../format';
 import { ActionMenu, ConsentChip, DialogShell, Fact, GruposChips, MissionBar, MissionSection, PageHeader, RoleChip, SearchInput, TableEmpty, UserBonuses, UserPhoto } from '../ui';
 
 // Students (/admin/estudiantes): the students of the period on screen with their progress, live. An administrator
@@ -205,13 +206,13 @@ export default function EstudiantesModule() {
               </colgroup>
               <thead className={THEAD}>
                 <tr>
-                  <th className={TH}>Estudiante</th>
+                  <th className={TH_START}>Estudiante</th>
                   <th className={`${TH} hidden lg:table-cell`}>Sede y programa</th>
                   <th className={`${TH} hidden 2xl:table-cell`}>Personaje</th>
-                  <th className={`${TH} hidden sm:table-cell text-center`}>Misión 1</th>
-                  <th className={`${TH} hidden xl:table-cell text-center`}>Misión 2</th>
-                  <th className={`${TH} hidden xl:table-cell text-center`}>Misión 3 y cierre</th>
-                  <th className={`${TH} hidden 2xl:table-cell text-center`}>Bonos</th>
+                  <th className={`${TH} hidden sm:table-cell`}>Misión 1</th>
+                  <th className={`${TH} hidden xl:table-cell`}>Misión 2</th>
+                  <th className={`${TH} hidden xl:table-cell`}>Misión 3 y cierre</th>
+                  <th className={`${TH} hidden 2xl:table-cell`}>Bonos</th>
                   <th className={TH}>
                     <span className="sr-only">Acciones</span>
                   </th>
@@ -222,7 +223,7 @@ export default function EstudiantesModule() {
                   const misiones = userMissions(u);
                   return (
                     <tr key={u.uid} className={TR}>
-                      <td className={TD}>
+                      <td className={TD_START}>
                         <div className="flex items-start gap-2.5 min-w-0">
                           <UserPhoto record={u} />
                           <div className="min-w-0">
@@ -238,9 +239,6 @@ export default function EstudiantesModule() {
                               ) : (
                                 <span className="text-xs text-carmesi bg-carmesi-claro px-2 py-0.5 rounded-md font-medium">Código pendiente</span>
                               )}
-                              <span title="Autorización de datos (Ley 1581)">
-                                <ConsentChip signed={Boolean(u.acceptedLaw1581)} />
-                              </span>
                             </div>
                             {/* Without their columns: the groups under the name (and Mission 1 on phones). */}
                             {gruposDe.has(emailKey(u.email)) && (
@@ -261,7 +259,7 @@ export default function EstudiantesModule() {
                         </p>
                         {gruposDe.has(emailKey(u.email)) && (
                           <div className="mt-1.5">
-                            <GruposChips grupos={gruposDe.get(emailKey(u.email))!} />
+                            <GruposChips grupos={gruposDe.get(emailKey(u.email))!} center />
                           </div>
                         )}
                       </td>
@@ -324,7 +322,7 @@ export default function EstudiantesModule() {
               </colgroup>
               <thead className={THEAD}>
                 <tr>
-                  <th className={TH}>Correo</th>
+                  <th className={TH_START}>Correo</th>
                   <th className={`${TH} hidden sm:table-cell`}>Materias</th>
                   {isAdmin && <th className={`${TH} hidden lg:table-cell`}>Docente</th>}
                 </tr>
@@ -334,14 +332,14 @@ export default function EstudiantesModule() {
                   const suyos = gruposDe.get(email) ?? [];
                   return (
                     <tr key={email} className={TR}>
-                      <td className={`${TD} font-semibold text-madera-800 break-all`}>
+                      <td className={`${TD_START} font-semibold text-madera-800 break-all`}>
                         {email}
                         <span className="sm:hidden block mt-1">
                           <GruposChips grupos={suyos} />
                         </span>
                       </td>
                       <td className={`${TD} hidden sm:table-cell`}>
-                        <GruposChips grupos={suyos} />
+                        <GruposChips grupos={suyos} center />
                       </td>
                       {isAdmin && (
                         <td className={`${TD} hidden lg:table-cell text-xs text-madera-600`}>
@@ -421,6 +419,12 @@ export default function EstudiantesModule() {
                   <Fact label="Alias">{selectedUser.nickname || 'Sin alias'}</Fact>
                   <Fact label="Avatar 3D">{selectedUser.avatarName || 'No seleccionado'}</Fact>
                   <Fact label="Género">{selectedUser.gender === 'male' ? 'Masculino' : selectedUser.gender === 'female' ? 'Femenino' : 'No definido'}</Fact>
+                  {raceOfAvatar(selectedUser.avatarName) && (
+                    <Fact label="Raza y cualidades" wide>
+                      {raceOfAvatar(selectedUser.avatarName)!.name}
+                      <span className="font-normal text-madera-500"> · {raceOfAvatar(selectedUser.avatarName)!.traits.join(', ')}</span>
+                    </Fact>
+                  )}
                 </dl>
               </div>
 
